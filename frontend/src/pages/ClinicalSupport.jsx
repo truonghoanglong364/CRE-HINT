@@ -49,11 +49,13 @@ function ClinicalSupport({ user, visit, onBack }) {
     Authorization: `Bearer ${user.token}`
   }
 
-  const load = async () => {
+  // keepEdits: refresh HIS/AI panels without discarding the doctor's unsaved draft and prescription rows.
+  const load = async ({ keepEdits = false } = {}) => {
     try {
       const response = await fetch(`/api/visits/${visit.id}/clinical-support`, { headers })
       const next = await response.json()
       setData(next)
+      if (keepEdits) return
       if (next.visit) {
         setDraft({
           examNotes: next.visit.exam_notes || '',
@@ -122,7 +124,7 @@ function ClinicalSupport({ user, visit, onBack }) {
       headers,
       body: JSON.stringify({ sourceSystem: 'HIS/EMR Viện Tim Mạch' })
     })
-    await load()
+    await load({ keepEdits: true })
     setLoading(false)
     setMessage('Đã nạp gói dữ liệu bệnh viện thành công!')
   }
@@ -136,7 +138,7 @@ function ClinicalSupport({ user, visit, onBack }) {
     })
     const result = await response.json()
     setMessage(result.message || 'Đã phân tích hỗ trợ chuyên môn AI-CDSS.')
-    await load()
+    await load({ keepEdits: true })
     setLoading(false)
   }
 
@@ -217,6 +219,11 @@ function ClinicalSupport({ user, visit, onBack }) {
   }
 
   const publish = async () => {
+    if (rxItems.length === 0 && !window.confirm(
+      'Danh sách "Đơn thuốc" đang trống nên bệnh nhân sẽ KHÔNG nhận được lịch uống thuốc mới.\n' +
+      'Thuốc ghi trong ô "Lời dặn & hướng dẫn" không được đồng bộ — hãy thêm bằng nút "+ Thêm thuốc".\n\n' +
+      'Vẫn công bố không kèm đơn thuốc?'
+    )) return
     if (!(await saveDraft())) return
     const response = await fetch(`/api/visits/${visit.id}/publish`, {
       method: 'POST',
@@ -523,7 +530,7 @@ function ClinicalSupport({ user, visit, onBack }) {
           </div>
 
           <div className="form-group">
-            <label>Lời dặn & hướng dẫn</label>
+            <label>Lời dặn & hướng dẫn (chỉ hiển thị dạng văn bản, không tạo lịch uống thuốc — kê thuốc ở danh sách phía trên)</label>
             <textarea
               value={draft.prescription}
               onChange={(e) => setDraft({ ...draft, prescription: e.target.value })}
