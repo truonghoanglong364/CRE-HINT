@@ -22,8 +22,10 @@ function AddVitals({ user, visit, doctors, defaultRoom, onClose, onDone }) {
     weight: '', systolic: '', diastolic: '', heartRate: '', spo2: '',
     dyspnea: false, edema: false, chestPain: false,
   })
+  // Không tự chọn bác sĩ đầu danh sách: khi có nhiều bác sĩ, nhân viên dễ chuyển nhầm mà không để ý.
+  // Chỉ điền sẵn khi bệnh nhân đã chọn bác sĩ lúc đặt lịch, hoặc khi chỉ có một bác sĩ.
   const [doctorId, setDoctorId] = useState(
-    visit.doctor_id ? String(visit.doctor_id) : doctors[0]?.id ? String(doctors[0].id) : ''
+    visit.doctor_id ? String(visit.doctor_id) : doctors.length === 1 ? String(doctors[0].id) : ''
   )
   const [room, setRoom] = useState(visit.room || defaultRoom || 'Phòng khám Tim mạch 01')
   const [submitting, setSubmitting] = useState(false)

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { localToday } from '../date'
 import {
   HeartIcon,
   FileTextIcon,
@@ -304,7 +305,7 @@ function QueueTicket({ user, onViewVisits }) {
       try {
         const response = await fetch('/api/visits/mine', { headers: { Authorization: `Bearer ${user.token}` } })
         const data = await response.json()
-        const today = new Date().toISOString().slice(0, 10)
+        const today = localToday()
         const active = (data.visits || [])
           .filter((v) => ACTIVE_STATUSES.includes(v.status) && v.visit_date <= today)
           .sort((a, b) => ACTIVE_STATUSES.indexOf(b.status) - ACTIVE_STATUSES.indexOf(a.status))

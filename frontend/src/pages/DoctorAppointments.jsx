@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { localToday } from '../date'
 import { ArrowLeftIcon } from '../components/Icons'
 
 const statusLabels = {
@@ -33,7 +34,7 @@ function DoctorAppointments({ user, onBack, onViewPatient }) {
     load()
   }, [user?.token])
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localToday()
   const upcoming = appointments.filter((a) => a.visit_date >= today && a.status !== 'completed')
   const completed = appointments.filter((a) => a.status === 'completed')
   const todayAppts = appointments.filter((a) => a.visit_date === today)

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { localToday } from '../date'
 import AddVitals, { VisitVitals } from './AddVitals'
 import {
   HeartIcon,
@@ -23,7 +24,7 @@ const statusLabels = {
 
 function ReceptionDashboard({ user, onLogout }) {
   const [visits, setVisits] = useState([])
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(() => localToday())
   const [message, setMessage] = useState('')
   const [showDirectVisit, setShowDirectVisit] = useState(false)
   const [loading, setLoading] = useState(false)

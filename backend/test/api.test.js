@@ -49,7 +49,10 @@ before(async () => {
 
 after(() => {
   server?.close()
-  for (const suffix of ['', '-wal', '-shm']) fs.rmSync(dbFile + suffix, { force: true })
+  for (const suffix of ['', '-wal', '-shm']) {
+    // Trên Windows libsql có thể còn giữ file lúc này (EPERM); file tạm nằm trong thư mục temp nên bỏ qua.
+    try { fs.rmSync(dbFile + suffix, { force: true }) } catch { /* ignore */ }
+  }
 })
 
 test('TC-API-01 health check trả 200', async () => {
@@ -183,4 +186,21 @@ test('TC-API-11 giao dịch công bố: lỗi giữa chừng thì không ghi gì
   }))
   const afterCount = (await db.prepare('SELECT COUNT(*) AS n FROM visit_versions').get()).n
   assert.equal(afterCount, before)
+})
+
+test('TC-API-12 lượt khám ngày khác đã tiếp nhận: hàng đợi bác sĩ báo ngày còn bệnh nhân chờ', async () => {
+  const otherDay = '2099-01-15'
+  const created = await api('POST', '/api/visits', { token: patient2.token, body: { visitDate: otherDay, specialty: 'Tim mạch', reason: 'Hẹn khám ngày khác' } })
+  assert.equal(created.status, 201)
+  const checkIn = await api('POST', `/api/visits/${created.body.visit.id}/check-in`, { token: reception.token, body: { doctorId: doctor.id, vitals: VITALS } })
+  assert.equal(checkIn.status, 200)
+
+  const todayQueue = await api('GET', `/api/visits/queue?date=${today}`, { token: doctor.token })
+  assert.equal(todayQueue.status, 200)
+  assert.ok(!todayQueue.body.visits.some((v) => v.id === created.body.visit.id))
+  assert.deepEqual(todayQueue.body.otherDates.find((d) => d.date === otherDay), { date: otherDay, count: 1 })
+
+  const thatDay = await api('GET', `/api/visits/queue?date=${otherDay}`, { token: doctor.token })
+  assert.ok(thatDay.body.visits.some((v) => v.id === created.body.visit.id))
+  assert.ok(!thatDay.body.otherDates.some((d) => d.date === otherDay))
 })

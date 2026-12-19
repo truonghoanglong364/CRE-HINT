@@ -1,8 +1,9 @@
 import { useState } from 'react'
+import { localToday } from '../date'
 import { ArrowLeftIcon } from '../components/Icons'
 
 function VisitBooking({ user, onBack, onCreated }) {
-  const [today] = useState(() => new Date().toISOString().slice(0, 10))
+  const [today] = useState(() => localToday())
   const [form, setForm] = useState({
     visitDate: today,
     specialty: 'Tim mạch',

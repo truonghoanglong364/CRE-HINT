@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { localToday } from '../date'
 import { VisitVitals } from './AddVitals'
 import {
   ArrowLeftIcon,
@@ -18,6 +19,7 @@ const statusLabels = {
 
 function DoctorQueue({ user, onBack, onOpenSupport }) {
   const [visits, setVisits] = useState([])
+  const [otherDates, setOtherDates] = useState([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState(null)
   const [form, setForm] = useState({
@@ -29,7 +31,7 @@ function DoctorQueue({ user, onBack, onOpenSupport }) {
     prescription: '',
     followUpAt: ''
   })
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(() => localToday())
 
   const load = async () => {
     try {
@@ -39,6 +41,7 @@ function DoctorQueue({ user, onBack, onOpenSupport }) {
       })
       const data = await response.json()
       setVisits(data.visits || [])
+      setOtherDates(data.otherDates || [])
     } catch (err) {
       console.error('Không thể tải hàng đợi khám:', err)
     } finally {
@@ -104,7 +107,10 @@ function DoctorQueue({ user, onBack, onOpenSupport }) {
         <div className="feature-header">
           <div>
             <h1>Hàng đợi khám lâm sàng</h1>
-            <p>Điều phối lượt khám, gọi bệnh nhân và ghi nhận kết quả khám ngày {date}.</p>
+            <p>
+              Hàng đợi của <strong>BS. {user?.fullName}</strong> ngày {date}: chỉ hiện các lượt khám
+              nhân viên y tế đã tiếp nhận và chuyển cho bạn.
+            </p>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -131,6 +137,29 @@ function DoctorQueue({ user, onBack, onOpenSupport }) {
             <strong>{activeCount}</strong>
             <span>lượt bệnh nhân đang chờ hoặc trong phòng khám</span>
           </div>
+
+          {!loading && otherDates.length > 0 && (
+            <div
+              style={{
+                margin: '12px 0',
+                padding: '12px 16px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--primary-50)',
+                border: '1px solid var(--primary-100)',
+                color: 'var(--slate-700)',
+                fontSize: '14px'
+              }}
+            >
+              <strong>Còn bệnh nhân đã tiếp nhận đang chờ bạn ở ngày khác:</strong>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px' }}>
+                {otherDates.map((item) => (
+                  <button key={item.date} className="primary-action" onClick={() => setDate(item.date)}>
+                    Ngày {item.date} · {item.count} lượt
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {loading && (
             <p style={{ color: 'var(--slate-500)', padding: '24px 0' }}>Đang nạp danh sách lượt khám...</p>

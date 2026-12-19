@@ -322,7 +322,8 @@ app.get('/api/visits/mine', authenticateToken, allowRoles('patient'), async (req
 })
 
 app.get('/api/visits/queue', authenticateToken, allowRoles('doctor', 'receptionist'), async (req, res) => {
-  const date = req.query.date || new Date().toISOString().slice(0, 10)
+  // Mặc định là hôm nay theo giờ Việt Nam (server Render chạy giờ UTC).
+  const date = req.query.date || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())
   // Bác sĩ chỉ thấy những lượt khám đã được nhân viên y tế chuyển cho mình.
   const doctorOnly = req.user.role === 'doctor'
   const rows = await db.prepare(`
@@ -345,7 +346,16 @@ app.get('/api/visits/queue', authenticateToken, allowRoles('doctor', 'receptioni
       visits.queue_number, visits.id
   `).all(...(doctorOnly ? [date, req.user.id] : [date]))
   const visits = await Promise.all(rows.map((v) => visitDetails(v)))
-  res.json({ visits, date })
+  // Bác sĩ chỉ xem một ngày mỗi lần: báo thêm các ngày khác còn bệnh nhân đã tiếp nhận đang chờ mình,
+  // để lượt khám đặt cho ngày khác hôm nay không bị "biến mất" khỏi hàng đợi.
+  const otherDates = doctorOnly
+    ? await db.prepare(`
+        SELECT visit_date AS date, COUNT(*) AS count FROM visits
+        WHERE doctor_id = ? AND visit_date <> ? AND status IN ('waiting', 'called', 'in_progress')
+        GROUP BY visit_date ORDER BY visit_date LIMIT 10
+      `).all(req.user.id, date)
+    : []
+  res.json({ visits, date, otherDates: otherDates.map((row) => ({ date: row.date, count: Number(row.count) })) })
 })
 
 app.get('/api/doctors', authenticateToken, allowRoles('receptionist', 'patient'), async (req, res) => {
