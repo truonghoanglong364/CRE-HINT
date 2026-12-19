@@ -1,0 +1,1148 @@
+openapi: 3.0.3
+info:
+  title: CRE-HINT API
+  version: 1.1.0
+  description: |
+    API REST của CRE-HINT (quản lý bệnh nhân suy tim ngoại trú), viết theo mã thật trong `backend/server.js`.
+    55 thao tác, tất cả nằm dưới `/api`. Dữ liệu ví dụ là dữ liệu mẫu (synthetic).
+
+    **Xác thực:** gọi `POST /api/login` để nhận JWT (hết hạn sau 12 giờ), gửi kèm header `Authorization: Bearer <token>`.
+    Thiếu hoặc sai token trả **401**; sai vai trò trả **403** (middleware `allowRoles`).
+
+    **Lỗi:** mọi lỗi trả JSON `{ "message": "<thông báo tiếng Việt>" }`.
+
+    **Phiên bản API:** chưa đánh số phiên bản trong URI (`/api/...`); thay đổi phá vỡ hợp đồng sẽ đưa sang `/api/v2`.
+    **Phân trang:** chưa có; các danh sách lớn được giới hạn cứng (thông báo 30, lịch hẹn 50, ICD-10 20).
+servers:
+  - url: https://cre-hint.onrender.com
+    description: Bản demo (Render)
+  - url: http://localhost:3000
+    description: Chạy cục bộ
+tags:
+  - name: Hệ thống
+  - name: Xác thực
+  - name: Bệnh nhân
+  - name: Lượt khám
+  - name: Tiếp nhận
+  - name: AI-CDSS
+  - name: Kết luận
+  - name: Thuốc
+  - name: Thông báo
+  - name: Lịch bác sĩ
+  - name: Danh mục
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    VisitId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+      description: Mã lượt khám (visits.id)
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+      description: Mã tài khoản bệnh nhân (users.id)
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+  responses:
+    BadRequest:
+      description: Dữ liệu đầu vào không hợp lệ
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 'Vui lòng nhập đầy đủ thông tin!' }
+    Unauthorized:
+      description: Thiếu token, token hết hạn hoặc sai thông tin đăng nhập
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 'Vui lòng đăng nhập lại!' }
+    Forbidden:
+      description: Vai trò không được phép
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 'Bạn không có quyền thực hiện thao tác này.' }
+    NotFound:
+      description: Không tìm thấy bản ghi
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 'Không tìm thấy lượt khám!' }
+    Conflict:
+      description: Xung đột trạng thái
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: 'Lượt khám này đã được tiếp nhận.' }
+    ServerError:
+      description: Lỗi máy chủ
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Ok:
+      description: Thành công
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: { ok: { type: boolean, example: true } }
+    VisitResult:
+      description: Lượt khám sau khi cập nhật
+      content:
+        application/json:
+          schema:
+            type: object
+            properties: { visit: { $ref: '#/components/schemas/Visit' } }
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+    Role:
+      type: string
+      enum: [patient, doctor, receptionist]
+    User:
+      type: object
+      properties:
+        id: { type: integer, example: 13 }
+        fullName: { type: string, example: 'Bệnh nhân mẫu' }
+        email: { type: string, nullable: true, example: null }
+        role: { $ref: '#/components/schemas/Role' }
+        patientCode: { type: string, nullable: true, example: 'BN0013' }
+    Vitals:
+      type: object
+      required: [weight, systolic, diastolic, heartRate, spo2]
+      description: Server từ chối (400) khi một giá trị không phải số, ≤ 0, hoặc SpO2 ngoài 0–100.
+      properties:
+        weight: { type: number, exclusiveMinimum: true, minimum: 0, example: 62 }
+        systolic: { type: integer, minimum: 1, example: 135 }
+        diastolic: { type: integer, minimum: 1, example: 85 }
+        heartRate: { type: integer, minimum: 1, example: 88 }
+        spo2: { type: integer, minimum: 0, maximum: 100, example: 96 }
+        dyspnea: { type: boolean, example: true }
+        edema: { type: boolean, example: false }
+        chestPain: { type: boolean, example: false }
+    VitalsRecord:
+      allOf:
+        - $ref: '#/components/schemas/Vitals'
+        - type: object
+          properties:
+            id: { type: integer }
+            userId: { type: integer }
+            visitId: { type: integer, nullable: true }
+            createdAt: { type: string, example: '2026-12-19 05:41:02' }
+    VisitStatus:
+      type: string
+      enum: [registered, waiting, called, in_progress, waiting_result, completed, absent]
+    Visit:
+      type: object
+      description: Một hàng của bảng `visits` (tên cột snake_case), thêm `peopleAhead` khi có số thứ tự.
+      properties:
+        id: { type: integer, example: 12 }
+        patient_id: { type: integer }
+        doctor_id: { type: integer, nullable: true }
+        visit_date: { type: string, format: date, example: '2026-12-19' }
+        specialty: { type: string, example: 'Tim mạch' }
+        reason: { type: string, example: 'Khám định kỳ suy tim' }
+        room: { type: string, nullable: true, example: 'Phòng khám Tim mạch 01' }
+        queue_number: { type: integer, nullable: true, example: 1 }
+        status: { $ref: '#/components/schemas/VisitStatus' }
+        priority: { type: string, enum: [emergency, urgent, normal] }
+        exam_notes: { type: string, nullable: true }
+        result_text: { type: string, nullable: true }
+        prescription: { type: string, nullable: true }
+        follow_up_at: { type: string, nullable: true }
+        result_status: { type: string, enum: [draft, published] }
+        result_version: { type: integer }
+        published_at: { type: string, nullable: true }
+        icd_code: { type: string, nullable: true }
+        signature_hash: { type: string, nullable: true }
+        peopleAhead: { type: integer, nullable: true, example: 0 }
+    PatientVisit:
+      allOf:
+        - $ref: '#/components/schemas/Visit'
+        - type: object
+          description: |
+            Privacy Gate: khi `result_status` khác `published`, các trường exam_notes, result_text,
+            prescription, follow_up_at trả null và prescription_items là mảng rỗng.
+          properties:
+            doctor_name: { type: string, nullable: true }
+            prescription_items:
+              type: array
+              items: { $ref: '#/components/schemas/PrescriptionItem' }
+    PrescriptionItem:
+      type: object
+      required: [drugName, slots]
+      properties:
+        drugName: { type: string, example: 'Bisoprolol' }
+        dose: { type: string, nullable: true, example: '2.5 mg × 1 viên' }
+        slots:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [morning, noon, afternoon, evening] }
+        durationDays: { type: integer, minimum: 1, maximum: 365, nullable: true, example: 30 }
+        instructions: { type: string, nullable: true }
+    AiSupport:
+      type: object
+      properties:
+        id: { type: integer }
+        visit_id: { type: integer }
+        hospital_data_id: { type: integer }
+        input_summary: { type: string }
+        missing_data: { type: string }
+        diagnosis: { type: string }
+        lab_test: { type: string }
+        treatment: { type: string }
+        med_safety: { type: string }
+        review_status: { type: string, enum: [pending, accepted, adjusted, rejected] }
+    BlockReview:
+      type: object
+      properties:
+        ai_support_id: { type: integer }
+        block: { type: string, enum: [diagnosis, lab_test, treatment, med_safety] }
+        decision: { type: string, enum: [accepted, edited, rejected] }
+        final_text: { type: string }
+        reject_reason: { type: string, nullable: true }
+        reviewed_by: { type: integer }
+    MedicationReport:
+      type: object
+      properties:
+        today: { type: string, format: date }
+        dates: { type: array, items: { type: string, format: date } }
+        medications:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              drugName: { type: string }
+              dose: { type: string, nullable: true }
+              slots: { type: array, items: { type: string } }
+              current: { type: boolean }
+              cells: { type: object, description: 'ngày → buổi → {status, skipReason, note}' }
+        todaySchedule: { type: array, items: { type: object } }
+        summary:
+          type: object
+          properties:
+            taken: { type: integer }
+            skipped: { type: integer }
+            missed: { type: integer }
+            pending: { type: integer }
+            adherence: { type: integer, nullable: true, description: 'Phần trăm liều đã uống trên tổng liều đã qua' }
+        alerts:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string, enum: [missed, side_effect] }
+              message: { type: string }
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        title: { type: string }
+        message: { type: string }
+        type: { type: string, enum: [info, success, warning, urgent] }
+        read_at: { type: string, nullable: true }
+        created_at: { type: string }
+    Template:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        exam_notes: { type: string, nullable: true }
+        result_text: { type: string, nullable: true }
+        prescription: { type: string, nullable: true }
+        usage_count: { type: integer }
+    Schedule:
+      type: object
+      properties:
+        id: { type: integer }
+        doctor_id: { type: integer }
+        day_of_week: { type: integer, minimum: 0, maximum: 6 }
+        start_time: { type: string, example: '08:00' }
+        end_time: { type: string, example: '11:30' }
+        max_patients: { type: integer, example: 20 }
+        is_active: { type: integer, enum: [0, 1] }
+    LabOrder:
+      type: object
+      properties:
+        id: { type: integer }
+        visit_id: { type: integer }
+        test_name: { type: string, example: 'NT-proBNP' }
+        test_code: { type: string, nullable: true }
+        urgency: { type: string, enum: [routine, urgent, stat] }
+        status: { type: string, enum: [ordered, in_progress, completed, cancelled] }
+        result_text: { type: string, nullable: true }
+
+paths:
+  /api/health:
+    get:
+      tags: [Hệ thống]
+      summary: Kiểm tra server
+      security: []
+      responses:
+        '200':
+          description: Server đang chạy
+          content:
+            application/json:
+              example: { message: 'CRE-HINT Backend đang hoạt động!' }
+
+  /api/register:
+    post:
+      tags: [Xác thực]
+      summary: Đăng ký tài khoản (bệnh nhân được cấp mã BNxxxx)
+      security: []
+      description: |
+        Bệnh nhân không cần email, đăng nhập bằng mã bệnh nhân. Vai trò khác bắt buộc email.
+        Giới hạn đã biết: endpoint chưa chặn tự đăng ký vai trò doctor/receptionist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, password, role]
+              properties:
+                fullName: { type: string }
+                email: { type: string, format: email }
+                password: { type: string }
+                role: { $ref: '#/components/schemas/Role' }
+            example: { fullName: 'Bệnh nhân mẫu', password: '<mật khẩu>', role: patient }
+      responses:
+        '201':
+          description: Tạo tài khoản thành công
+          content:
+            application/json:
+              example: { message: 'Đăng ký tài khoản thành công!', user: { id: 21, fullName: 'Bệnh nhân mẫu', email: null, role: patient, patientCode: BN0014 } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: Email đã được đăng ký, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /api/login:
+    post:
+      tags: [Xác thực]
+      summary: Đăng nhập, nhận JWT 12 giờ
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier: { type: string, description: 'Email (bác sĩ, nhân viên) hoặc mã bệnh nhân BNxxxx' }
+                password: { type: string }
+            example: { identifier: BN0013, password: '<mật khẩu>' }
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  token: { type: string }
+                  user: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/me:
+    get:
+      tags: [Xác thực]
+      summary: Thông tin tài khoản đang đăng nhập
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { user: { $ref: '#/components/schemas/User' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/vitals:
+    get:
+      tags: [Bệnh nhân]
+      summary: Lịch sử sinh hiệu của một bệnh nhân (mới nhất trước)
+      description: Bệnh nhân chỉ xem được của chính mình; bác sĩ và nhân viên y tế xem được mọi bệnh nhân.
+      parameters:
+        - { name: userId, in: query, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vitals: { type: array, items: { $ref: '#/components/schemas/VitalsRecord' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/patients:
+    get:
+      tags: [Bệnh nhân]
+      summary: Danh sách bệnh nhân kèm sinh hiệu mới nhất và tỉ lệ tuân thủ thuốc (bác sĩ)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  patients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        userId: { type: integer }
+                        patientCode: { type: string }
+                        fullName: { type: string }
+                        systolic: { type: integer, nullable: true }
+                        lastSubmittedAt: { type: string, nullable: true }
+                        medicationAdherence: { type: integer, nullable: true }
+                        medicationAlerts: { type: array, items: { type: string } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/patients/{userId}/medications:
+    get:
+      tags: [Thuốc]
+      summary: Báo cáo dùng thuốc của một bệnh nhân (bác sĩ)
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 30, default: 7 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MedicationReport' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/patients/{userId}/profile:
+    put:
+      tags: [Bệnh nhân]
+      summary: Cập nhật hồ sơ hành chính của bệnh nhân
+      description: Bệnh nhân chỉ sửa được hồ sơ của mình (403 nếu khác); bác sĩ và nhân viên y tế sửa được hồ sơ bệnh nhân.
+      parameters: [ { $ref: '#/components/parameters/UserId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dateOfBirth: { type: string, format: date }
+                gender: { type: string }
+                phone: { type: string }
+                address: { type: string }
+      responses:
+        '200': { description: OK, content: { application/json: { example: { message: 'Cập nhật hồ sơ thành công!' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/patients/{userId}/export:
+    get:
+      tags: [Bệnh nhân]
+      summary: Xuất bệnh án (hồ sơ, 20 lần sinh hiệu gần nhất, các lượt khám, đơn thuốc) — bác sĩ
+      parameters: [ { $ref: '#/components/parameters/UserId' } ]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/medications/mine:
+    get:
+      tags: [Thuốc]
+      summary: Đơn thuốc và lịch uống 7 ngày của bệnh nhân đang đăng nhập
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MedicationReport' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/medications/{id}/doses:
+    post:
+      tags: [Thuốc]
+      summary: Bệnh nhân ghi nhận một liều hôm nay (đã uống / bỏ liều / hoàn tác)
+      description: |
+        Idempotent theo (thuốc, ngày, buổi): gửi lại cùng nội dung chỉ ghi đè bản ghi cũ (UNIQUE + ON CONFLICT DO UPDATE).
+        Bỏ liều vì tác dụng phụ tạo thông báo cho bác sĩ kê đơn.
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot, status]
+              properties:
+                slot: { type: string, enum: [morning, noon, afternoon, evening] }
+                status: { type: string, enum: [taken, skipped, pending] }
+                skipReason: { type: string, enum: [forgot, side_effect, out_of_stock, other], description: 'Bắt buộc khi status = skipped' }
+                note: { type: string }
+            example: { slot: morning, status: skipped, skipReason: side_effect, note: 'Chóng mặt' }
+      responses:
+        '200': { description: Báo cáo thuốc sau khi ghi, content: { application/json: { schema: { $ref: '#/components/schemas/MedicationReport' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Thuốc không thuộc đơn của bệnh nhân này }
+
+  /api/visits:
+    post:
+      tags: [Lượt khám]
+      summary: Bệnh nhân đăng ký lượt khám
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visitDate, specialty, reason]
+              properties:
+                visitDate: { type: string, format: date }
+                specialty: { type: string }
+                reason: { type: string }
+                doctorId: { type: integer }
+            example: { visitDate: '2026-12-21', specialty: 'Tim mạch', reason: 'Khó thở khi gắng sức' }
+      responses:
+        '201': { $ref: '#/components/responses/VisitResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/visits/mine:
+    get:
+      tags: [Lượt khám]
+      summary: Các lượt khám của bệnh nhân, qua Privacy Gate
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  visits: { type: array, items: { $ref: '#/components/schemas/PatientVisit' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/visits/queue:
+    get:
+      tags: [Lượt khám]
+      summary: Hàng đợi theo ngày (bác sĩ chỉ thấy lượt đã chuyển cho mình)
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date }, description: 'Mặc định hôm nay (UTC)' }
+      responses:
+        '200': { description: 'Sắp xếp theo trạng thái, mức ưu tiên, số thứ tự' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/doctors:
+    get:
+      tags: [Danh mục]
+      summary: Danh sách bác sĩ (nhân viên y tế, bệnh nhân)
+      responses:
+        '200': { description: OK, content: { application/json: { example: { doctors: [ { id: 1, fullName: 'BS. Mẫu' } ] } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/visits/reception:
+    post:
+      tags: [Tiếp nhận]
+      summary: Nhân viên y tế tạo lượt khám trực tiếp tại quầy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patientIdentifier, visitDate, specialty, reason]
+              properties:
+                patientIdentifier: { type: string, description: 'Mã BN hoặc email bệnh nhân' }
+                visitDate: { type: string, format: date }
+                specialty: { type: string }
+                reason: { type: string }
+                room: { type: string }
+      responses:
+        '201': { $ref: '#/components/responses/VisitResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/visits/{id}/check-in:
+    post:
+      tags: [Tiếp nhận]
+      summary: Tiếp nhận lượt khám — đo sinh hiệu, chọn bác sĩ, cấp số thứ tự
+      description: |
+        Số thứ tự được cấp trong một câu UPDATE có điều kiện `status = 'registered'`,
+        nên gọi lại lần hai trả 409 và hai quầy cùng lúc không nhận trùng số.
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctorId, vitals]
+              properties:
+                doctorId: { type: integer }
+                room: { type: string }
+                vitals: { $ref: '#/components/schemas/Vitals' }
+            example: { doctorId: 1, vitals: { weight: 62, systolic: 135, diastolic: 85, heartRate: 88, spo2: 96, dyspnea: true } }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/visits/{id}/call:
+    post:
+      tags: [Lượt khám]
+      summary: Bác sĩ gọi bệnh nhân vào khám (status = called)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/start:
+    post:
+      tags: [Lượt khám]
+      summary: Bắt đầu khám (status = in_progress)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/absent:
+    post:
+      tags: [Lượt khám]
+      summary: Ghi nhận vắng mặt (status = absent)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/priority:
+    put:
+      tags: [Lượt khám]
+      summary: Phân loại ưu tiên (bác sĩ, nhân viên y tế)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties: { priority: { type: string, enum: [emergency, urgent, normal] } }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/visits/{id}/clinical-support:
+    get:
+      tags: [AI-CDSS]
+      summary: Toàn bộ dữ liệu màn hình hỗ trợ chuyên môn của một lượt khám
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200':
+          description: 'visit, hospitalData, aiSupport, blockReviews, versions, labOrders, prescriptionItems'
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/mock-hospital-data:
+    post:
+      tags: [AI-CDSS]
+      summary: Tiếp nhận gói dữ liệu HIS/EMR mô phỏng cho lượt khám
+      description: Lấy sinh hiệu đo tại quầy nếu có; ghi kết quả kiểm tra hợp lệ, trường thiếu, kiểm tra trùng.
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { sourceSystem: { type: string, example: 'HIS/EMR mô phỏng' } }
+      responses:
+        '201': { description: 'hospitalData đã lưu' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/ai-support:
+    post:
+      tags: [AI-CDSS]
+      summary: Chạy AI-CDSS MÔ PHỎNG — sinh 4 khối gợi ý (chẩn đoán, xét nghiệm, điều trị, an toàn thuốc)
+      description: Luật cố định, không phải mô hình học máy. Response luôn có `simulated = true`. Cần có hospital_data trước (400 nếu chưa).
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  aiSupport: { $ref: '#/components/schemas/AiSupport' }
+                  simulated: { type: boolean, example: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/ai-review/{block}:
+    put:
+      tags: [AI-CDSS]
+      summary: Bác sĩ duyệt một khối gợi ý (chấp nhận / sửa / từ chối có lý do)
+      description: Idempotent theo (ai_support_id, block) — duyệt lại sẽ ghi đè quyết định cũ (UNIQUE + ON CONFLICT).
+      parameters:
+        - $ref: '#/components/parameters/VisitId'
+        - { name: block, in: path, required: true, schema: { type: string, enum: [diagnosis, lab_test, treatment, med_safety] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accepted, edited, rejected] }
+                text: { type: string, description: 'Bắt buộc với edited và rejected' }
+                reason: { type: string, description: 'Bắt buộc với rejected' }
+            example: { decision: rejected, text: 'Theo dõi thêm, chưa đổi phác đồ', reason: 'Huyết áp đang ổn định' }
+      responses:
+        '200':
+          description: 'aiSupport (review_status cập nhật) và blockReviews'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  aiSupport: { $ref: '#/components/schemas/AiSupport' }
+                  blockReviews: { type: array, items: { $ref: '#/components/schemas/BlockReview' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/ai-review/accept-all:
+    post:
+      tags: [AI-CDSS]
+      summary: Chấp nhận mọi khối chưa duyệt
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200': { description: 'aiSupport và blockReviews' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/visits/{id}/draft:
+    put:
+      tags: [Kết luận]
+      summary: Lưu nháp kết luận và đơn thuốc — mỗi lần lưu tạo một phiên bản trong visit_versions
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                examNotes: { type: string }
+                resultText: { type: string }
+                prescription: { type: string }
+                followUpAt: { type: string, format: date }
+                items: { type: array, items: { $ref: '#/components/schemas/PrescriptionItem' } }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/restore-version:
+    post:
+      tags: [Kết luận]
+      summary: Khôi phục một phiên bản cũ thành bản nháp mới (không xoá lịch sử)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [versionId]
+              properties: { versionId: { type: integer } }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/publish:
+    post:
+      tags: [Kết luận]
+      summary: Công bố kết quả cho bệnh nhân (mở Privacy Gate) và đồng bộ đơn thuốc
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  visit: { $ref: '#/components/schemas/Visit' }
+                  syncedMedications: { type: integer, example: 2 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/result:
+    put:
+      tags: [Kết luận]
+      summary: Ghi kết quả trực tiếp (luồng cũ, trước khi có nháp/công bố)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                examNotes: { type: string }
+                testInstruction: { type: string }
+                resultDueAt: { type: string }
+                resultMethod: { type: string }
+                resultText: { type: string }
+                prescription: { type: string }
+                followUpAt: { type: string }
+                status: { type: string, enum: [waiting_result, completed] }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/diagnosis:
+    put:
+      tags: [Kết luận]
+      summary: Gán mã ICD-10
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                icdCode: { type: string, example: 'I50.22' }
+                icdDescription: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/soap:
+    put:
+      tags: [Kết luận]
+      summary: Ghi chú SOAP
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subjective: { type: string }
+                objective: { type: string }
+                assessment: { type: string }
+                plan: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/sign:
+    post:
+      tags: [Kết luận]
+      summary: Ký xác nhận kết quả đã công bố (nhập lại mật khẩu, lưu băm SHA-256)
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties: { password: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/VisitResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/visits/{id}/lab-orders:
+    get:
+      tags: [Kết luận]
+      summary: Chỉ định xét nghiệm của lượt khám
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { orders: { type: array, items: { $ref: '#/components/schemas/LabOrder' } } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Kết luận]
+      summary: Tạo chỉ định xét nghiệm
+      parameters: [ { $ref: '#/components/parameters/VisitId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [testName]
+              properties:
+                testName: { type: string }
+                testCode: { type: string }
+                urgency: { type: string, enum: [routine, urgent, stat] }
+                notes: { type: string }
+      responses:
+        '201': { description: Tạo thành công }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/lab-orders/{id}:
+    put:
+      tags: [Kết luận]
+      summary: Cập nhật trạng thái / kết quả xét nghiệm
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [ordered, in_progress, completed, cancelled] }
+                resultText: { type: string }
+      responses:
+        '200': { description: OK }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Kết luận]
+      summary: Huỷ chỉ định chưa thực hiện (chỉ xoá khi status = ordered)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/drug-interactions/check:
+    post:
+      tags: [Danh mục]
+      summary: Kiểm tra tương tác giữa các thuốc theo bảng drug_interactions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { drugs: { type: array, items: { type: string } } }
+            example: { drugs: [Enalapril, Spironolactone] }
+      responses:
+        '200': { description: 'interactions: các cặp có tương tác (mảng rỗng nếu < 2 thuốc)' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/notifications:
+    get:
+      tags: [Thông báo]
+      summary: 30 thông báo mới nhất của người đang đăng nhập
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notifications: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/notifications/{id}/read:
+    post:
+      tags: [Thông báo]
+      summary: Đánh dấu đã đọc (chỉ thông báo của chính mình)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/stats/doctor:
+    get:
+      tags: [Lượt khám]
+      summary: Thống kê tổng quan cho bác sĩ (hôm nay, 7 ngày, 30 ngày, tái khám, bệnh nhân bất thường)
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/appointments:
+    get:
+      tags: [Lượt khám]
+      summary: 50 lịch hẹn gần nhất của bác sĩ (trừ vắng mặt)
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/doctor-schedules:
+    get:
+      tags: [Lịch bác sĩ]
+      summary: Lịch làm việc tuần và ngày nghỉ sắp tới của bác sĩ
+      responses:
+        '200': { description: 'schedules, overrides' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Lịch bác sĩ]
+      summary: Tạo hoặc cập nhật lịch theo thứ trong tuần (upsert theo bác sĩ + thứ)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dayOfWeek, startTime, endTime]
+              properties:
+                dayOfWeek: { type: integer, minimum: 0, maximum: 6 }
+                startTime: { type: string }
+                endTime: { type: string }
+                maxPatients: { type: integer, default: 20 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { schedules: { type: array, items: { $ref: '#/components/schemas/Schedule' } } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/doctor-schedules/{id}:
+    put:
+      tags: [Lịch bác sĩ]
+      summary: Sửa một khung lịch của chính bác sĩ
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startTime: { type: string }
+                endTime: { type: string }
+                maxPatients: { type: integer }
+                isActive: { type: boolean }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Lịch bác sĩ]
+      summary: Xoá khung lịch của chính bác sĩ
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/schedule-overrides:
+    post:
+      tags: [Lịch bác sĩ]
+      summary: Đặt ngày nghỉ / ngày làm thêm (upsert theo bác sĩ + ngày)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [overrideDate]
+              properties:
+                overrideDate: { type: string, format: date }
+                isAvailable: { type: boolean }
+                reason: { type: string }
+      responses:
+        '200': { description: OK }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/schedule-overrides/{id}:
+    delete:
+      tags: [Lịch bác sĩ]
+      summary: Xoá ngày nghỉ / làm thêm
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/doctor-availability:
+    get:
+      tags: [Lịch bác sĩ]
+      summary: Kiểm tra bác sĩ có lịch khám trong ngày và còn bao nhiêu chỗ
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+        - { name: doctorId, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: 'available, reason | schedule, booked, remaining' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/icd10:
+    get:
+      tags: [Danh mục]
+      summary: Tra cứu mã ICD-10 (tối đa 20 kết quả khi tìm theo từ khoá)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string, example: suy-tim } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/templates:
+    get:
+      tags: [Danh mục]
+      summary: Mẫu kết quả khám (dùng nhiều xếp trước)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { templates: { type: array, items: { $ref: '#/components/schemas/Template' } } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Danh mục]
+      summary: Tạo mẫu kết quả
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                examNotes: { type: string }
+                resultText: { type: string }
+                prescription: { type: string }
+      responses:
+        '201': { description: Tạo thành công }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/templates/{id}:
+    put:
+      tags: [Danh mục]
+      summary: Sửa mẫu kết quả
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Danh mục]
+      summary: Xoá mẫu kết quả
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/templates/{id}/use:
+    post:
+      tags: [Danh mục]
+      summary: Tăng bộ đếm lượt dùng của mẫu
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
