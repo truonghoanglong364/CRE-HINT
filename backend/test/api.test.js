@@ -173,3 +173,14 @@ test('TC-API-10 bệnh nhân ghi nhận liều thuốc của mình; không ghi �
   assert.equal(taken.status, 200)
   assert.equal(taken.body.summary.taken, 1)
 })
+
+test('TC-API-11 giao dịch công bố: lỗi giữa chừng thì không ghi gì (rollback)', async () => {
+  const { db } = require('../database')
+  const before = (await db.prepare('SELECT COUNT(*) AS n FROM visit_versions').get()).n
+  await assert.rejects(db.transaction(async (tx) => {
+    await tx.prepare("INSERT INTO visit_versions (visit_id, version_no, result_status) VALUES (?, 99, 'draft')").run(visitId)
+    throw new Error('lỗi giả lập sau khi đã ghi')
+  }))
+  const afterCount = (await db.prepare('SELECT COUNT(*) AS n FROM visit_versions').get()).n
+  assert.equal(afterCount, before)
+})

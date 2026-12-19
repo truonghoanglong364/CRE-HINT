@@ -5,22 +5,43 @@ const client = createClient({
   authToken: process.env.TURSO_AUTH_TOKEN || undefined,
 })
 
+// Bọc một đối tượng có execute() (client hoặc transaction) thành API prepare().get/all/run dùng chung.
+function wrap(executor) {
+  return {
+    prepare(sql) {
+      return {
+        async get(...args) {
+          const result = await executor.execute({ sql, args })
+          return result.rows[0] ?? null
+        },
+        async all(...args) {
+          const result = await executor.execute({ sql, args })
+          return result.rows
+        },
+        async run(...args) {
+          const result = await executor.execute({ sql, args })
+          return { lastInsertRowid: Number(result.lastInsertRowid ?? 0), changes: result.rowsAffected }
+        },
+      }
+    },
+  }
+}
+
 const db = {
   client,
-  prepare(sql) {
-    return {
-      async get(...args) {
-        const result = await client.execute({ sql, args })
-        return result.rows[0] ?? null
-      },
-      async all(...args) {
-        const result = await client.execute({ sql, args })
-        return result.rows
-      },
-      async run(...args) {
-        const result = await client.execute({ sql, args })
-        return { lastInsertRowid: Number(result.lastInsertRowid ?? 0), changes: result.rowsAffected }
-      },
+  ...wrap(client),
+  // Chạy fn trong một giao dịch ghi: lỗi ở bất kỳ câu lệnh nào sẽ ROLLBACK toàn bộ.
+  async transaction(fn) {
+    const tx = await client.transaction('write')
+    try {
+      const result = await fn(wrap(tx))
+      await tx.commit()
+      return result
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    } finally {
+      tx.close()
     }
   },
 }

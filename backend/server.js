@@ -64,10 +64,10 @@ async function publicVisit(visit) {
   return { ...result, exam_notes: null, result_text: null, prescription: null, follow_up_at: null, prescription_items: [] }
 }
 
-async function saveVisitVersion(visit, userId) {
-  const nextVersion = (await db.prepare('SELECT COALESCE(MAX(version_no), 0) + 1 AS next FROM visit_versions WHERE visit_id = ?').get(visit.id)).next
-  const items = await meds.getPrescriptionItems(db, visit.id)
-  await db.prepare(`
+async function saveVisitVersion(visit, userId, dbx = db) {
+  const nextVersion = (await dbx.prepare('SELECT COALESCE(MAX(version_no), 0) + 1 AS next FROM visit_versions WHERE visit_id = ?').get(visit.id)).next
+  const items = await meds.getPrescriptionItems(dbx, visit.id)
+  await dbx.prepare(`
     INSERT INTO visit_versions (visit_id, version_no, exam_notes, result_text, prescription, follow_up_at, result_status, saved_by, prescription_items_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(visit.id, nextVersion, visit.exam_notes, visit.result_text, visit.prescription, visit.follow_up_at, visit.result_status, userId, JSON.stringify(items))
@@ -506,10 +506,13 @@ app.post('/api/visits/:id/restore-version', authenticateToken, allowRoles('docto
 app.post('/api/visits/:id/publish', authenticateToken, allowRoles('doctor'), async (req, res) => {
   const visit = await db.prepare('SELECT * FROM visits WHERE id = ?').get(req.params.id)
   if (!visit) return res.status(404).json({ message: 'Không tìm thấy lượt khám!' })
-  await db.prepare("UPDATE visits SET result_status = 'published', status = 'completed', published_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP WHERE id = ?").run(visit.id)
-  const updated = await db.prepare('SELECT * FROM visits WHERE id = ?').get(visit.id)
-  await saveVisitVersion(updated, req.user.id)
-  const syncedCount = await meds.activatePrescription(db, updated, req.user.id)
+  // Công bố, lưu phiên bản và thay đơn thuốc đang dùng là một đơn vị: hoặc cùng thành công, hoặc không đổi gì.
+  const { updated, syncedCount } = await db.transaction(async (tx) => {
+    await tx.prepare("UPDATE visits SET result_status = 'published', status = 'completed', published_at = CURRENT_TIMESTAMP, completed_at = CURRENT_TIMESTAMP WHERE id = ?").run(visit.id)
+    const published = await tx.prepare('SELECT * FROM visits WHERE id = ?').get(visit.id)
+    await saveVisitVersion(published, req.user.id, tx)
+    return { updated: published, syncedCount: await meds.activatePrescription(tx, published, req.user.id) }
+  })
   await addNotification(visit.patient_id, 'Kết quả khám đã sẵn sàng', 'Bác sĩ đã xác nhận và công bố kết quả, đơn thuốc hoặc hướng dẫn sau khám.', 'success')
   if (syncedCount > 0) {
     await addNotification(visit.patient_id, 'Đơn thuốc mới đã được cập nhật',
