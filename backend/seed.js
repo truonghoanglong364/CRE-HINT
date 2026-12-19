@@ -28,7 +28,10 @@ const inThreeDays = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 1
 const inAWeek = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
 const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
 
-const password = bcrypt.hashSync('123456', 10)
+// Mật khẩu chung của các tài khoản demo: lấy từ biến môi trường SEED_PASSWORD,
+// thiếu thì sinh ngẫu nhiên và in ra màn hình (không ghi mật khẩu cố định vào mã nguồn công khai).
+const seedPassword = process.env.SEED_PASSWORD || require('crypto').randomBytes(6).toString('base64url')
+const password = bcrypt.hashSync(seedPassword, 10)
 
 async function upsertUser({ fullName, email, role }) {
   const existing = await db.prepare('SELECT id FROM users WHERE email = ?').get(email)
@@ -380,7 +383,7 @@ async function seed() {
 
   console.log('')
   console.log('==== HOÀN TẤT NẠP DỮ LIỆU DEMO ====')
-  console.log('Tài khoản đăng nhập (mật khẩu: 123456):')
+  console.log(`Tài khoản đăng nhập (mật khẩu: ${seedPassword}):`)
   console.log('  - Bệnh nhân:  BN0001 (Nguyễn Văn An)')
   console.log(`  - Demo từ đầu: ${p9.patientCode} (${p9.fullName}) - chưa có lượt khám`)
   console.log('  - Bác sĩ:     doctor@demo.vn (BS. Nguyễn Minh Tuấn)')

@@ -1042,12 +1042,12 @@ app.use((req, res) => {
 async function start({ port = PORT } = {}) {
   await initDatabase()
 
-  // Demo receptionist account
+  // Tài khoản nhân viên y tế demo: chỉ tạo khi có SEED_PASSWORD, không dùng mật khẩu cố định trong mã nguồn.
   const receptionDemo = await db.prepare('SELECT id FROM users WHERE email = ?').get('reception@demo.vn')
-  if (!receptionDemo) {
-    const password = bcrypt.hashSync('123456', 10)
+  if (!receptionDemo && process.env.SEED_PASSWORD) {
+    const password = bcrypt.hashSync(process.env.SEED_PASSWORD, 10)
     await db.prepare('INSERT INTO users (full_name, email, password, role) VALUES (?, ?, ?, ?)').run('Nhân viên y tế', 'reception@demo.vn', password, 'receptionist')
-  } else {
+  } else if (receptionDemo) {
     await db.prepare('UPDATE users SET full_name = ? WHERE email = ?').run('Nhân viên y tế', 'reception@demo.vn')
   }
 

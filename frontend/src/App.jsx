@@ -19,6 +19,10 @@ import { HeartIcon, UserIcon, StethoscopeIcon, FileTextIcon } from './components
 import DoctorSchedule from './pages/DoctorSchedule'
 import './App.css'
 
+// Mật khẩu tài khoản demo lấy từ biến build VITE_DEMO_PASSWORD (đặt trên Render), không ghi cứng trong mã nguồn.
+// Thiếu biến này thì nút "Tài khoản demo nhanh" chỉ điền tên đăng nhập.
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || ''
+
 const EMPTY_VITALS = {
   weight: null,
   systolic: null,
@@ -387,7 +391,7 @@ const handleLogin = async (e) => {
               type="button"
               onClick={() => {
                 setEmail('BN0001')
-                setPassword('123456')
+                setPassword(DEMO_PASSWORD)
               }}
             >
               <UserIcon size={16} />
@@ -398,7 +402,7 @@ const handleLogin = async (e) => {
               type="button"
               onClick={() => {
                 setEmail('doctor@demo.vn')
-                setPassword('123456')
+                setPassword(DEMO_PASSWORD)
               }}
             >
               <StethoscopeIcon size={16} />
@@ -409,7 +413,7 @@ const handleLogin = async (e) => {
               type="button"
               onClick={() => {
                 setEmail('reception@demo.vn')
-                setPassword('123456')
+                setPassword(DEMO_PASSWORD)
               }}
             >
               <FileTextIcon size={16} />

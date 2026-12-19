@@ -43,7 +43,8 @@ cd CRE-HINT
 npm run install:all          # cài backend + frontend
 
 cd backend
-npm run seed                 # tạo backend/cre_hint.db với dữ liệu mẫu
+npm run seed                 # tạo backend/cre_hint.db với dữ liệu mẫu, in ra mật khẩu demo
+                             # (đặt SEED_PASSWORD=... trước lệnh nếu muốn tự chọn mật khẩu)
 npm start                    # API tại http://localhost:3000
 
 # terminal thứ hai
@@ -67,7 +68,7 @@ npm run build && npm start   # mở http://localhost:3000
 | Nhân viên y tế (tiếp nhận) | `reception@demo.vn` |
 | Bệnh nhân | mã bệnh nhân, ví dụ `BN0001`; `BN0009` là bệnh nhân trống để đi hết luồng từ đầu |
 
-Mật khẩu mặc định của dữ liệu mẫu nằm trong `backend/seed.js`. Không dùng các tài khoản này cho dữ liệu thật.
+Mật khẩu chung của các tài khoản mẫu là giá trị `SEED_PASSWORD` lúc chạy seed (không đặt thì seed tự sinh và in ra màn hình). Mã nguồn không chứa mật khẩu cố định. Không dùng các tài khoản này cho dữ liệu thật.
 
 ## Kiểm thử
 
@@ -75,6 +76,7 @@ Mật khẩu mặc định của dữ liệu mẫu nằm trong `backend/seed.js`
 cd backend && npm test        # 14 ca: 11 API tích hợp + 3 đơn vị, CSDL tạm, không cần mạng
 cd backend && npm run test:coverage   # kèm báo cáo độ phủ dòng/nhánh
 cd backend && npm run bench   # đo truy vấn hàng đợi trên 20.000 lượt khám giả lập
+SEED_PASSWORD=... node scripts/bench-api.js 200   # p50/p95 của 4 API đọc chính (sau khi seed cùng mật khẩu)
 cd frontend && npm run lint && npm run build
 ```
 
