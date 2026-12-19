@@ -21,6 +21,7 @@ function Profile({ user, onBack }) {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
+            Authorization: `Bearer ${user.token}`,
           },
           body: JSON.stringify({
             dateOfBirth,

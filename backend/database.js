@@ -6,6 +6,7 @@ const client = createClient({
 })
 
 const db = {
+  client,
   prepare(sql) {
     return {
       async get(...args) {
@@ -520,7 +521,16 @@ async function initDatabase() {
     }
   }
 
-  console.log('Database CRE-HINT đã sẵn sàng!')
+  // Index cho các truy vấn nóng: hàng đợi theo ngày, lịch sử sinh hiệu, thông báo, thuốc đang dùng.
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_visits_date_queue ON visits(visit_date, queue_number)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_visits_patient ON visits(patient_id)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_vitals_user ON vitals(user_id)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_vitals_visit ON vitals(visit_id)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_visit_versions_visit ON visit_versions(visit_id, version_no)')
+  await client.execute('CREATE INDEX IF NOT EXISTS idx_patient_meds_patient ON patient_medications(patient_id, status)')
+
+  if (process.env.NODE_ENV !== 'test') console.log('Database CRE-HINT đã sẵn sàng!')
 }
 
 module.exports = { db, initDatabase }

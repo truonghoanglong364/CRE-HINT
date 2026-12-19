@@ -53,6 +53,18 @@ function App() {
       setCurrentUser(session.user.role)
       setLoggedInUser({ ...session.user, token: session.token })
       setCurrentPage('dashboard')
+      // Khôi phục phiên: tải lại chỉ số sinh hiệu mới nhất giống như lúc đăng nhập.
+      if (session.user.role === 'patient') {
+        fetch(`/api/vitals?userId=${session.user.id}`, { headers: { Authorization: `Bearer ${session.token}` } })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => {
+            const latestVitals = data?.vitals?.[0]
+            if (!latestVitals) return
+            setVitals(latestVitals)
+            setHasAlert(isAbnormalVitals(latestVitals))
+          })
+          .catch(() => { /* bảng điều khiển vẫn hiển thị khi chưa tải được chỉ số */ })
+      }
     } catch { /* ignore */ }
   }, [])
 

@@ -10,6 +10,10 @@ const meds = require('./medications')
 const app = express()
 const PORT = process.env.PORT || 3000
 const JWT_SECRET = process.env.JWT_SECRET || 'cre-hint-development-secret'
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.error('Thiếu biến môi trường JWT_SECRET khi chạy production.')
+  process.exit(1)
+}
 
 app.use(cors())
 app.use(express.json())
@@ -149,11 +153,16 @@ app.post('/api/login', async (req, res) => {
 
 app.get('/api/me', authenticateToken, async (req, res) => {
   try {
-    const user = await db.prepare('SELECT id, name, email, role, patient_code FROM users WHERE id = ?').get(req.user.id)
-    if (!user) return res.status(401).json({ message: 'User not found' })
-    res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, patient_code: user.patient_code } })
-  } catch (err) {
-    res.status(500).json({ message: 'Server error' })
+    const user = await db.prepare(`
+      SELECT users.id, users.full_name, users.email, users.role, patients.patient_code
+      FROM users LEFT JOIN patients ON patients.user_id = users.id
+      WHERE users.id = ?
+    `).get(req.user.id)
+    if (!user) return res.status(401).json({ message: 'Không tìm thấy tài khoản.' })
+    res.json({ user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, patientCode: user.patient_code } })
+  } catch (error) {
+    console.error(error)
+    res.status(500).json({ message: 'Có lỗi xảy ra ở server!' })
   }
 })
 
@@ -264,9 +273,12 @@ app.post('/api/medications/:id/doses', authenticateToken, allowRoles('patient'),
 // CẬP NHẬT HỒ SƠ BỆNH NHÂN
 // =========================
 
-app.put('/api/patients/:userId/profile', async (req, res) => {
+// Bệnh nhân chỉ sửa hồ sơ của chính mình; bác sĩ/nhân viên y tế được sửa hồ sơ bệnh nhân.
+app.put('/api/patients/:userId/profile', authenticateToken, allowRoles('patient', 'doctor', 'receptionist'), async (req, res) => {
   try {
-    const { userId } = req.params
+    const userId = Number(req.params.userId)
+    if (!Number.isInteger(userId) || userId < 1) return res.status(400).json({ message: 'Mã bệnh nhân không hợp lệ!' })
+    if (req.user.role === 'patient' && req.user.id !== userId) return res.status(403).json({ message: 'Bạn chỉ có thể cập nhật hồ sơ của mình.' })
     const { dateOfBirth, gender, phone, address } = req.body
     const patient = await db.prepare('SELECT * FROM patients WHERE user_id = ?').get(userId)
     if (!patient) return res.status(404).json({ message: 'Không tìm thấy hồ sơ bệnh nhân!' })
@@ -542,14 +554,22 @@ app.post('/api/visits/:id/check-in', authenticateToken, allowRoles('receptionist
     if (!doctor) return res.status(400).json({ message: 'Vui lòng chọn bác sĩ phụ trách!' })
 
     const room = req.body.room || visit.room || 'Phòng khám Tim mạch 01'
-    const nextQueue = (await db.prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 AS next FROM visits WHERE visit_date = ?').get(visit.visit_date)).next
+
+    // Cấp số trong MỘT câu lệnh UPDATE (SQLite khoá ghi cho cả câu lệnh) để hai quầy tiếp nhận
+    // cùng lúc không nhận trùng số; điều kiện status = 'registered' chặn tiếp nhận hai lần.
+    const claimed = await db.prepare(`
+      UPDATE visits SET doctor_id = ?, room = ?, status = 'waiting',
+        queue_number = (SELECT COALESCE(MAX(queue_number), 0) + 1 FROM visits WHERE visit_date = ?)
+      WHERE id = ? AND status = 'registered'
+    `).run(doctor.id, room, visit.visit_date, visit.id)
+    if (claimed.changes === 0) return res.status(409).json({ message: 'Lượt khám này đã được tiếp nhận.' })
+    const nextQueue = (await db.prepare('SELECT queue_number FROM visits WHERE id = ?').get(visit.id)).queue_number
 
     await db.prepare(`
       INSERT INTO vitals (user_id, visit_id, recorded_by, weight, systolic, diastolic, heart_rate, spo2, dyspnea, edema, chest_pain)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(visit.patient_id, visit.id, req.user.id, vitals.weight, vitals.systolic, vitals.diastolic, vitals.heartRate, vitals.spo2,
       vitals.dyspnea ? 1 : 0, vitals.edema ? 1 : 0, vitals.chestPain ? 1 : 0)
-    await db.prepare("UPDATE visits SET doctor_id = ?, room = ?, queue_number = ?, status = 'waiting' WHERE id = ?").run(doctor.id, room, nextQueue, visit.id)
 
     await addNotification(visit.patient_id, 'Đã tiếp nhận lượt khám', `Bạn đã được cấp số thứ tự ${nextQueue}, khám với BS. ${doctor.full_name} tại ${room}. Vui lòng theo dõi hàng đợi.`, 'success')
     const patient = await db.prepare('SELECT full_name FROM users WHERE id = ?').get(visit.patient_id)
@@ -1006,7 +1026,7 @@ app.use((req, res) => {
 // KHỞI ĐỘNG
 // =========================
 
-async function start() {
+async function start({ port = PORT } = {}) {
   await initDatabase()
 
   // Demo receptionist account
@@ -1018,12 +1038,19 @@ async function start() {
     await db.prepare('UPDATE users SET full_name = ? WHERE email = ?').run('Nhân viên y tế', 'reception@demo.vn')
   }
 
-  app.listen(PORT, () => {
-    console.log(`CRE-HINT Backend đang chạy tại http://localhost:${PORT}`)
+  return new Promise((resolve) => {
+    const server = app.listen(port, () => {
+      console.log(`CRE-HINT Backend đang chạy tại http://localhost:${server.address().port}`)
+      resolve(server)
+    })
   })
 }
 
-start().catch((error) => {
-  console.error('Không thể khởi động server:', error)
-  process.exit(1)
-})
+if (require.main === module) {
+  start().catch((error) => {
+    console.error('Không thể khởi động server:', error)
+    process.exit(1)
+  })
+}
+
+module.exports = { app, start }
