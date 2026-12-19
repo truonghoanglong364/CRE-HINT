@@ -25,6 +25,9 @@ backend/
   seed.js          dữ liệu demo synthetic
   test/            kiểm thử tự động
   scripts/         benchmark truy vấn hàng đợi
+docs/
+  openapi.yaml     đặc tả OpenAPI 3.0 cho 55 endpoint
+  schema.sql       lược đồ CSDL sinh từ database.js
 frontend/src/
   App.jsx          điều hướng theo vai trò
   pages/           màn hình bệnh nhân, nhân viên y tế, bác sĩ
@@ -70,6 +73,7 @@ Mật khẩu mặc định của dữ liệu mẫu nằm trong `backend/seed.js`
 
 ```bash
 cd backend && npm test        # 13 ca: 10 API tích hợp + 3 đơn vị, CSDL tạm, không cần mạng
+cd backend && npm run test:coverage   # kèm báo cáo độ phủ dòng/nhánh
 cd backend && npm run bench   # đo truy vấn hàng đợi trên 20.000 lượt khám giả lập
 cd frontend && npm run lint && npm run build
 ```
