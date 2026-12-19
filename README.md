@@ -72,7 +72,7 @@ Mật khẩu mặc định của dữ liệu mẫu nằm trong `backend/seed.js`
 ## Kiểm thử
 
 ```bash
-cd backend && npm test        # 13 ca: 10 API tích hợp + 3 đơn vị, CSDL tạm, không cần mạng
+cd backend && npm test        # 14 ca: 11 API tích hợp + 3 đơn vị, CSDL tạm, không cần mạng
 cd backend && npm run test:coverage   # kèm báo cáo độ phủ dòng/nhánh
 cd backend && npm run bench   # đo truy vấn hàng đợi trên 20.000 lượt khám giả lập
 cd frontend && npm run lint && npm run build
