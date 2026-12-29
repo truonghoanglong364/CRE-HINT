@@ -71,7 +71,7 @@ Mật khẩu chung của các tài khoản mẫu là giá trị `SEED_PASSWORD` 
 ## Kiểm thử
 
 ```bash
-npm test                      # một lệnh: 28 ca (22 API tích hợp + 6 đơn vị), CSDL tạm, không cần mạng
+npm test                      # một lệnh: 31 ca (25 API tích hợp + 6 đơn vị), CSDL tạm, không cần mạng
 ```
 
 Các lệnh khác:

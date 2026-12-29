@@ -347,3 +347,61 @@ test('TC-API-21 tự đăng ký vai trò bác sĩ/nhân viên y tế bị chặn
   }
   assert.equal((await api('POST', '/api/login', { body: { identifier: 'fake-doctor@test.local', password: PASS } })).status, 401)
 })
+
+test('TC-API-23 vòng đời lượt khám và thông báo: gọi, bắt đầu, vắng mặt', async () => {
+  const last = async (n) => (await api('GET', '/api/notifications', { token: patient.token })).body.notifications.slice(0, n)
+  const created = await api('POST', '/api/visits/reception', { token: reception.token, body: { patientIdentifier: patient.patientCode, visitDate: today, specialty: 'Tim mạch', reason: 'Tái khám' } })
+  assert.equal(created.status, 201)
+  const id = created.body.visit.id
+  assert.equal((await api('POST', `/api/visits/${id}/check-in`, { token: reception.token, body: { doctorId: doctor.id, room: 'Phòng 01', vitals: VITALS } })).body.visit.status, 'waiting')
+
+  const mine = (await api('GET', '/api/visits/mine', { token: patient.token })).body.visits.find((v) => v.id === id)
+  assert.ok(mine.queue_number > 0 && mine.peopleAhead >= 0, 'bệnh nhân thấy số thứ tự và số người phía trước')
+
+  const called = await api('POST', `/api/visits/${id}/call`, { token: doctor.token })
+  assert.equal(called.body.visit.status, 'called')
+  const [notice] = await last(1)
+  assert.equal(notice.title, 'Đến lượt khám')
+  assert.equal((await api('POST', `/api/visits/${id}/start`, { token: doctor.token })).body.visit.status, 'in_progress')
+  assert.equal((await api('POST', `/api/visits/${id}/absent`, { token: doctor.token })).body.visit.status, 'absent')
+  assert.equal((await last(1))[0].title, 'Lượt khám đã được cập nhật')
+
+  // Người khác không đánh dấu đã đọc thay được.
+  await api('POST', `/api/notifications/${notice.id}/read`, { token: patient2.token })
+  assert.equal((await last(30)).find((n) => n.id === notice.id).read_at, null)
+  await api('POST', `/api/notifications/${notice.id}/read`, { token: patient.token })
+  assert.ok((await last(30)).find((n) => n.id === notice.id).read_at)
+  assert.equal((await api('POST', '/api/visits/999999/call', { token: doctor.token })).status, 404)
+})
+
+test('TC-API-24 khôi phục phiên bản: đúng nội dung, đơn thuốc, ngày tái khám; tạo phiên bản mới', async () => {
+  const id = (await api('POST', '/api/visits/reception', { token: reception.token, body: { patientIdentifier: patient2.patientCode, visitDate: today, specialty: 'Tim mạch', reason: 'Khám' } })).body.visit.id
+  const draft = (resultText, dose, followUpAt) => api('PUT', `/api/visits/${id}/draft`, { token: doctor.token, body: { resultText, followUpAt, items: [{ drugName: 'Bisoprolol', dose, slots: ['morning'] }] } })
+  await draft('Bản 1', '2.5 mg', '2027-02-01')
+  await draft('Bản 2', '5 mg', '2027-03-01')
+  const versions = async () => (await api('GET', `/api/visits/${id}/clinical-support`, { token: doctor.token })).body.versions
+  const first = (await versions()).find((v) => v.version_no === 1)
+
+  const restored = await api('POST', `/api/visits/${id}/restore-version`, { token: doctor.token, body: { versionId: first.id } })
+  assert.equal(restored.status, 200)
+  assert.equal(restored.body.visit.result_text, 'Bản 1')
+  assert.equal(restored.body.visit.follow_up_at, '2027-02-01')
+  const after = await versions()
+  assert.equal(after.length, 3)
+  const latest = after.find((v) => v.version_no === 3)
+  assert.equal(JSON.parse(latest.prescription_items_json)[0].dose, '2.5 mg')
+  assert.equal((await api('POST', `/api/visits/${id}/restore-version`, { token: doctor.token, body: { versionId: 999999 } })).status, 404)
+})
+
+test('TC-API-25 mẫu kết quả: tạo, sửa, đếm lượt dùng, xoá; xuất bệnh án', async () => {
+  const as = { token: doctor.token }
+  assert.equal((await api('POST', '/api/templates', { ...as, body: { name: '' } })).status, 400)
+  const { template } = (await api('POST', '/api/templates', { ...as, body: { name: 'Mẫu thử', resultText: 'Ổn định' } })).body
+  assert.equal((await api('PUT', `/api/templates/${template.id}`, { ...as, body: { name: 'Mẫu thử 2', resultText: 'Ổn định' } })).body.template.name, 'Mẫu thử 2')
+  assert.equal((await api('POST', `/api/templates/${template.id}/use`, as)).body.template.usage_count, 1)
+  assert.equal((await api('DELETE', `/api/templates/${template.id}`, as)).status, 200)
+  assert.ok(!(await api('GET', '/api/templates', as)).body.templates.some((t) => t.id === template.id))
+
+  assert.equal((await api('GET', `/api/patients/${patient.id}/export`, as)).status, 200)
+  assert.equal((await api('GET', '/api/patients/999999/export', as)).status, 404)
+})
