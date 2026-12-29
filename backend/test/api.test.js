@@ -405,3 +405,31 @@ test('TC-API-25 mẫu kết quả: tạo, sửa, đếm lượt dùng, xoá; xu�
   assert.equal((await api('GET', `/api/patients/${patient.id}/export`, as)).status, 200)
   assert.equal((await api('GET', '/api/patients/999999/export', as)).status, 404)
 })
+
+test('TC-API-26 phân trang danh sách bệnh nhân: limit, offset, total; giá trị sai trả 400', async () => {
+  const all = (await api('GET', '/api/patients', { token: doctor.token })).body
+  assert.equal(all.total, all.patients.length)
+  assert.ok(all.total >= 2)
+  const second = (await api('GET', '/api/patients?limit=1&offset=1', { token: doctor.token })).body
+  assert.deepEqual(second.patients.map((p) => p.userId), [all.patients[1].userId])
+  assert.equal(second.total, all.total)
+  for (const query of ['limit=0', 'limit=201', 'limit=abc', 'offset=-1']) {
+    assert.equal((await api('GET', `/api/patients?${query}`, { token: doctor.token })).status, 400, query)
+  }
+})
+
+test('TC-API-27 mỗi yêu cầu có mã X-Request-Id; log JSON không chứa query và token', async () => {
+  const res = await fetch(`${base}/api/me`, { headers: { 'X-Request-Id': 'trace-thu-0001' } })
+  assert.equal(res.headers.get('x-request-id'), 'trace-thu-0001')
+  assert.match((await fetch(`${base}/api/health`, { headers: { 'X-Request-Id': 'sai ma' } })).headers.get('x-request-id'), /^[0-9a-f-]{36}$/)
+
+  const lines = []
+  const { EventEmitter } = require('node:events')
+  const fakeRes = Object.assign(new EventEmitter(), { statusCode: 403, set() {} })
+  const fakeReq = { method: 'GET', originalUrl: '/api/vitals?userId=5', get: () => undefined, headers: { authorization: 'Bearer bi-mat' }, user: { id: 7, role: 'patient' } }
+  require('../http').requestLog((line) => lines.push(line))(fakeReq, fakeRes, () => {})
+  fakeRes.emit('finish')
+  const entry = JSON.parse(lines[0])
+  assert.deepEqual([entry.level, entry.path, entry.status, entry.userId, entry.role], ['warn', '/api/vitals', 403, 7, 'patient'])
+  assert.doesNotMatch(lines[0], /userId=5|bi-mat/)
+})

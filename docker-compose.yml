@@ -1,0 +1,16 @@
+# Chạy cả hệ thống: docker compose up --build → http://localhost:3000
+# Mật khẩu demo: đặt SEED_PASSWORD=... trước lệnh, hoặc xem dòng seed in ra trong log lần chạy đầu.
+# Xoá dữ liệu để làm lại từ đầu: docker compose down -v
+services:
+  app:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      STAFF_INVITE_CODE: ${STAFF_INVITE_CODE:-}
+    volumes:
+      - data:/data
+volumes:
+  data:

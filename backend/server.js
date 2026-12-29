@@ -7,7 +7,7 @@ const jwt = require('jsonwebtoken')
 const { db, initDatabase } = require('./database')
 const meds = require('./medications')
 const alerts = require('./alerts')
-const { errorFormat, errorHandler, createMetrics, createLoginLimiter } = require('./http')
+const { errorFormat, errorHandler, requestLog, pagination, createMetrics, createLoginLimiter } = require('./http')
 const { version } = require('./package.json')
 
 const app = express()
@@ -22,7 +22,7 @@ const metrics = createMetrics()
 const loginLimiter = createLoginLimiter()
 app.set('trust proxy', 1)
 
-app.use('/api', metrics.middleware, errorFormat)
+app.use('/api', metrics.middleware, requestLog(process.env.NODE_ENV === 'test' ? () => {} : undefined), errorFormat)
 app.use(cors())
 app.use(express.json())
 
@@ -253,6 +253,8 @@ app.get('/api/vitals', authenticateToken, async (req, res) => {
 // =========================
 
 app.get('/api/patients', authenticateToken, allowRoles('doctor'), async (req, res) => {
+  const page = pagination(req.query)
+  if (!page) return res.status(400).json({ message: 'limit phải từ 1 đến 200, offset từ 0 trở lên!' })
   try {
     const patients = await db.prepare(`
       SELECT patients.id, patients.user_id AS userId, patients.patient_code AS patientCode,
@@ -264,14 +266,14 @@ app.get('/api/patients', authenticateToken, allowRoles('doctor'), async (req, re
       FROM patients
       JOIN users ON patients.user_id = users.id
       LEFT JOIN vitals AS latest ON latest.id = (SELECT id FROM vitals WHERE user_id = patients.user_id ORDER BY id DESC LIMIT 1)
-      ORDER BY patients.id DESC
-    `).all()
-    const thresholdsOf = await alerts.getAllThresholds(db)
+      ORDER BY patients.id DESC LIMIT ? OFFSET ?
+    `).all(page.limit, page.offset)
+    const [thresholdsOf, { total }] = await Promise.all([alerts.getAllThresholds(db), db.prepare('SELECT COUNT(*) AS total FROM patients').get()])
     const withAdherence = await Promise.all(patients.map(async ({ previousWeight, ...patient }) => {
       const report = await meds.medicationReport(db, patient.userId)
       return { ...patient, vitalAlerts: alerts.evaluateVitals(patient, thresholdsOf(patient.userId), previousWeight), medicationAdherence: report.summary.adherence, medicationAlerts: report.alerts.map((a) => a.message) }
     }))
-    res.json({ patients: withAdherence })
+    res.json({ patients: withAdherence, total })
   } catch (error) {
     console.error(error)
     res.status(500).json({ message: 'Không thể lấy danh sách bệnh nhân!' })

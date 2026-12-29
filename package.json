@@ -7,6 +7,8 @@
     "setup": "npm run install:all && npm run build && npm run seed",
     "demo": "npm run setup && npm start",
     "seed": "cd backend && node seed.js",
+    "backup": "cd backend && node scripts/backup.js backup",
+    "restore": "cd backend && node scripts/backup.js restore",
     "build": "npm run build --prefix frontend",
     "start": "cd backend && node server.js",
     "test": "npm test --prefix backend",

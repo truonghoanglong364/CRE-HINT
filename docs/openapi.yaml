@@ -443,6 +443,10 @@ paths:
     get:
       tags: [Bệnh nhân]
       summary: Danh sách bệnh nhân kèm sinh hiệu mới nhất và tỉ lệ tuân thủ thuốc (bác sĩ)
+      description: Không truyền `limit` thì trả toàn bộ. `total` là tổng số bệnh nhân.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
           description: OK
@@ -451,6 +455,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  total: { type: integer }
                   patients:
                     type: array
                     items:
@@ -464,6 +469,7 @@ paths:
                         vitalAlerts: { type: array, items: { $ref: '#/components/schemas/VitalAlert' } }
                         medicationAdherence: { type: integer, nullable: true }
                         medicationAlerts: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 

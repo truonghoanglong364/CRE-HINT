@@ -1,4 +1,6 @@
-// Phần dùng chung của tầng HTTP: định dạng lỗi thống nhất, số liệu vận hành, giới hạn đăng nhập sai.
+const crypto = require('node:crypto')
+
+// Phần dùng chung của tầng HTTP: định dạng lỗi thống nhất, log có mã yêu cầu, phân trang, số liệu vận hành, giới hạn đăng nhập sai.
 
 const ERROR_CODES = {
   400: 'BAD_REQUEST', 401: 'UNAUTHENTICATED', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 409: 'CONFLICT',
@@ -17,11 +19,36 @@ function errorFormat(req, res, next) {
   next()
 }
 
+// Mỗi yêu cầu API có một mã (header X-Request-Id) và một dòng log JSON. Không ghi query, body, token hay tên người dùng.
+function requestLog(write = (line) => console.log(line)) {
+  return (req, res, next) => {
+    const given = req.get('X-Request-Id')
+    req.id = /^[\w-]{8,64}$/.test(given || '') ? given : crypto.randomUUID()
+    res.set('X-Request-Id', req.id)
+    const path = req.originalUrl.split('?')[0]
+    const t0 = performance.now()
+    res.on('finish', () => {
+      const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'
+      write(JSON.stringify({ time: new Date().toISOString(), level, requestId: req.id, method: req.method, path, status: res.statusCode, ms: Math.round((performance.now() - t0) * 10) / 10, userId: req.user?.id, role: req.user?.role }))
+    })
+    next()
+  }
+}
+
+// ?limit=1..200&offset=0..: không truyền limit thì trả toàn bộ, để không đổi hành vi của giao diện hiện có.
+function pagination(query) {
+  if (query.limit === undefined && query.offset === undefined) return { limit: -1, offset: 0 }
+  const limit = Number(query.limit ?? 50)
+  const offset = Number(query.offset ?? 0)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isInteger(offset) || offset < 0) return null
+  return { limit, offset }
+}
+
 function errorHandler(error, req, res, next) {
   if (res.headersSent) return next(error)
   if (error.type === 'entity.parse.failed') return res.status(400).json({ message: 'Dữ liệu JSON không hợp lệ!' })
   if (error.type === 'entity.too.large') return res.status(413).json({ message: 'Dữ liệu gửi lên quá lớn!' })
-  console.error(error)
+  console.error(`[${req.id}]`, error)
   res.status(500).json({ message: 'Có lỗi xảy ra ở server!' })
 }
 
@@ -75,4 +102,4 @@ function createLoginLimiter({ max = 10, windowMs = 15 * 60 * 1000 } = {}) {
   }
 }
 
-module.exports = { errorFormat, errorHandler, createMetrics, createLoginLimiter }
+module.exports = { errorFormat, errorHandler, requestLog, pagination, createMetrics, createLoginLimiter }

@@ -23,14 +23,15 @@ backend/
   server.js        58 endpoint REST (/api/...), kiểm tra vai trò ở server
   alerts.js        ngưỡng cảnh báo sinh hiệu theo từng bệnh nhân
   medications.js   đơn thuốc, lịch uống, tỉ lệ tuân thủ
-  http.js          định dạng lỗi thống nhất, số liệu vận hành, giới hạn đăng nhập sai
+  http.js          định dạng lỗi thống nhất, log có mã yêu cầu, số liệu vận hành, giới hạn đăng nhập sai
   database.js      lược đồ 19 bảng + migration tự chạy khi khởi động + index
   seed.js          dữ liệu demo synthetic
   test/            kiểm thử tự động
-  scripts/         benchmark, sinh lại schema.sql
+  scripts/         benchmark, sao lưu và khôi phục, sinh lại schema.sql
 docs/
   openapi.yaml     đặc tả OpenAPI 3.0 cho 58 endpoint
   schema.sql       lược đồ CSDL sinh từ database.js
+  traceability.md  truy vết yêu cầu → API → kiểm thử (được kiểm tự động)
   CRE-HINT_so-do.drawio   toàn bộ sơ đồ
 frontend/src/
   App.jsx          điều hướng theo vai trò
@@ -68,10 +69,26 @@ Không cần file `.env` khi chạy cục bộ: thiếu `TURSO_DATABASE_URL` th�
 
 Mật khẩu chung của các tài khoản mẫu là giá trị `SEED_PASSWORD` lúc chạy seed (không đặt thì seed tự sinh và in ra màn hình). Mã nguồn không chứa mật khẩu cố định. Không dùng các tài khoản này cho dữ liệu thật.
 
+### Chạy bằng Docker
+
+```bash
+docker compose up --build      # http://localhost:3000, mật khẩu demo in ra trong log lần đầu
+docker compose down -v         # dừng và xoá dữ liệu
+```
+
+### Sao lưu và khôi phục
+
+```bash
+npm run backup                          # tạo backend/backups/cre-hint-<thời điểm>.json
+npm run restore -- backups/<tệp>.json   # chỉ ghi vào CSDL trống; thêm --force để ghi đè
+```
+
+Hai lệnh dùng CSDL đang cấu hình trong `TURSO_DATABASE_URL` (không đặt thì là tệp SQLite cục bộ). Tệp sao lưu chứa mật khẩu đã băm, không đưa lên git.
+
 ## Kiểm thử
 
 ```bash
-npm test                      # một lệnh: 31 ca (25 API tích hợp + 6 đơn vị), CSDL tạm, không cần mạng
+npm test                      # một lệnh: 35 ca (29 API tích hợp + 6 đơn vị), CSDL tạm, không cần mạng
 ```
 
 Các lệnh khác:
@@ -84,9 +101,9 @@ SEED_PASSWORD=... node scripts/ui-walkthrough.js <thư mục ảnh>   # 8 kịch
 npm run lint --prefix frontend && npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) chạy test kèm độ phủ, lint, build và `npm audit` trên mỗi pull request và mỗi lần đẩy lên `main`.
+CI (`.github/workflows/ci.yml`) chạy test kèm độ phủ, lint, build, `npm audit`, 8 kịch bản giao diện trên Chromium và dựng thử Docker Compose trên mỗi pull request và mỗi lần đẩy lên `main`.
 
-**Theo dõi vận hành:** `GET /api/health` trả trạng thái CSDL, phiên bản, commit đang chạy, số yêu cầu, số lỗi 5xx và p50/p95 của tối đa 1.000 yêu cầu gần nhất.
+**Theo dõi vận hành:** `GET /api/health` trả trạng thái CSDL, phiên bản, commit đang chạy, số yêu cầu, số lỗi 5xx và p50/p95 của tối đa 1.000 yêu cầu gần nhất. Mỗi yêu cầu API ghi một dòng log JSON (thời gian, mức, mã yêu cầu, đường dẫn, mã trạng thái, thời gian xử lý, vai trò); mã này trả về ở header `X-Request-Id` để tra log. Log không ghi query, nội dung gửi lên hay token.
 
 ## Bốn kịch bản chính để tái hiện
 
@@ -97,13 +114,13 @@ CI (`.github/workflows/ci.yml`) chạy test kèm độ phủ, lint, build và `n
 
 ## Giới hạn đã biết
 
-- Chưa có phân trang cho danh sách bệnh nhân và lịch hẹn.
+- `GET /api/patients` có phân trang (`limit`, `offset`) nhưng giao diện vẫn tải toàn bộ; lịch hẹn giới hạn 50 dòng.
 - Giới hạn đăng nhập sai (10 lần/15 phút) và số liệu trong `/api/health` nằm trong bộ nhớ của tiến trình: mất khi khởi động lại, chưa dùng chung giữa nhiều máy.
 - Token đăng nhập lưu ở `localStorage` và không thu hồi được trước khi hết hạn 12 giờ.
 - Ngưỡng cảnh báo mặc định là giá trị trình diễn, chưa được bác sĩ thẩm định.
 - Bác sĩ có thể thao tác trên mọi lượt khám, chưa giới hạn theo bác sĩ phụ trách.
 - AI-CDSS là luật cố định, chưa có mô hình hay kiểm định lâm sàng.
-- Sao lưu dựa vào Turso (point-in-time restore của nhà cung cấp); chưa có quy trình khôi phục tự động được kiểm thử.
+- Sao lưu chạy tay bằng `npm run backup`; đã kiểm thử khôi phục trên SQLite, chưa diễn tập trên Turso.
 
 ## Nhóm
 
