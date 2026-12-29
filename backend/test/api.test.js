@@ -9,6 +9,7 @@ const dbFile = path.join(os.tmpdir(), `cre-hint-test-${process.pid}-${Date.now()
 process.env.TURSO_DATABASE_URL = `file:${dbFile}`
 process.env.JWT_SECRET = 'test-only-secret'
 process.env.NODE_ENV = 'test'
+process.env.STAFF_INVITE_CODE = 'test-invite'
 
 const { start } = require('../server')
 
@@ -28,7 +29,7 @@ async function api(method, url, { token, body } = {}) {
 
 async function registerAndLogin(role, n) {
   const email = role === 'patient' ? undefined : `${role}${n}@test.local`
-  const reg = await api('POST', '/api/register', { body: { fullName: `${role} ${n}`, email, password: PASS, role } })
+  const reg = await api('POST', '/api/register', { body: { fullName: `${role} ${n}`, email, password: PASS, role, inviteCode: role === 'patient' ? undefined : 'test-invite' } })
   assert.equal(reg.status, 201)
   const identifier = role === 'patient' ? reg.body.user.patientCode : email
   const login = await api('POST', '/api/login', { body: { identifier, password: PASS } })
@@ -203,4 +204,146 @@ test('TC-API-12 lượt khám ngày khác đã tiếp nhận: hàng đợi bác 
   const thatDay = await api('GET', `/api/visits/queue?date=${otherDay}`, { token: doctor.token })
   assert.ok(thatDay.body.visits.some((v) => v.id === created.body.visit.id))
   assert.ok(!thatDay.body.otherDates.some((d) => d.date === otherDay))
+})
+
+// Tạo lượt khám và tiếp nhận với bộ sinh hiệu cho trước.
+async function checkInWith(p, vitals) {
+  const created = await api('POST', '/api/visits', { token: p.token, body: { visitDate: today, specialty: 'Tim mạch', reason: 'Tái khám' } })
+  return api('POST', `/api/visits/${created.body.visit.id}/check-in`, { token: reception.token, body: { doctorId: doctor.id, vitals: { ...VITALS, ...vitals } } })
+}
+
+test('TC-API-13 cảnh báo cân nặng theo mức tăng, không theo một mốc chung', async () => {
+  const heavy = await registerAndLogin('patient', 13)
+  // 90 kg nhưng ổn định: trước đây bị báo vì vượt mốc cố định 68,8 kg.
+  const first = await checkInWith(heavy, { weight: 90 })
+  assert.deepEqual(first.body.vitalAlerts, [])
+  const gained = await checkInWith(heavy, { weight: 92.1 })
+  assert.deepEqual(gained.body.vitalAlerts.map((a) => a.code), ['WEIGHT_GAIN'])
+
+  const list = await api('GET', '/api/patients', { token: doctor.token })
+  assert.equal(list.body.patients.find((p) => p.userId === heavy.id).vitalAlerts[0].code, 'WEIGHT_GAIN')
+  const queue = await api('GET', `/api/visits/queue?date=${today}`, { token: doctor.token })
+  assert.equal(queue.body.visits.find((v) => v.id === gained.body.visit.id).vital_alerts[0].code, 'WEIGHT_GAIN')
+  const mine = await api('GET', `/api/vitals?userId=${heavy.id}`, { token: heavy.token })
+  assert.deepEqual(mine.body.vitals.map((v) => v.alerts.length), [1, 0])
+  const stats = await api('GET', '/api/stats/doctor', { token: doctor.token })
+  assert.equal(stats.body.patients.abnormal, 1)
+  const inbox = await api('GET', '/api/notifications', { token: doctor.token })
+  assert.equal(inbox.body.notifications[0].title, 'Cảnh báo sinh hiệu khi tiếp nhận')
+})
+
+test('TC-API-14 bác sĩ chỉnh ngưỡng theo bệnh nhân; đặt lại về mặc định; vai trò khác bị chặn', async () => {
+  const p = await registerAndLogin('patient', 14)
+  const url = `/api/patients/${p.id}/alert-thresholds`
+  const before = await api('GET', url, { token: doctor.token })
+  assert.equal(before.body.thresholds.isCustom, false)
+  assert.equal(before.body.thresholds.systolicHigh, 160)
+
+  assert.equal((await api('PUT', url, { token: p.token, body: { systolicHigh: 140 } })).status, 403)
+  assert.equal((await api('PUT', url, { token: reception.token, body: { systolicHigh: 140 } })).status, 403)
+  assert.equal((await api('PUT', url, { token: doctor.token, body: { systolicHigh: 20 } })).status, 400)
+  assert.equal((await api('PUT', '/api/patients/999999/alert-thresholds', { token: doctor.token, body: {} })).status, 404)
+
+  const saved = await api('PUT', url, { token: doctor.token, body: { systolicHigh: 140, baselineWeight: 64 } })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.thresholds.isCustom, true)
+  const alerted = await checkInWith(p, { weight: 66, systolic: 145 })
+  assert.deepEqual(alerted.body.vitalAlerts.map((a) => a.code), ['WEIGHT_GAIN', 'SYSTOLIC_HIGH'])
+
+  const reset = await api('DELETE', url, { token: doctor.token })
+  assert.equal(reset.body.thresholds.isCustom, false)
+  const after = await api('GET', `/api/vitals?userId=${p.id}`, { token: p.token })
+  assert.deepEqual(after.body.vitals[0].alerts, [])
+})
+
+test('TC-API-15 lịch làm việc bác sĩ tải được (hồi quy BUG-06)', async () => {
+  const saved = await api('POST', '/api/doctor-schedules', { token: doctor.token, body: { dayOfWeek: 1, startTime: '07:30', endTime: '11:30', maxPatients: 20 } })
+  assert.equal(saved.status, 200)
+  const off = await api('POST', '/api/schedule-overrides', { token: doctor.token, body: { overrideDate: '2099-01-01', isAvailable: false, reason: 'Nghỉ lễ' } })
+  assert.equal(off.status, 200)
+  const res = await api('GET', '/api/doctor-schedules', { token: doctor.token })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.schedules.length, 1)
+  assert.equal(res.body.overrides[0].reason, 'Nghỉ lễ')
+})
+
+test('TC-API-16 sửa nháp sau công bố: bệnh nhân vẫn thấy bản đã công bố (hồi quy BUG-05)', async () => {
+  const draft = await api('PUT', `/api/visits/${visitId}/draft`, { token: doctor.token, body: { resultText: 'Nháp sửa lại, chưa công bố', items: [] } })
+  assert.equal(draft.status, 200)
+  const see = async () => (await api('GET', '/api/visits/mine', { token: patient.token })).body.visits.find((v) => v.id === visitId)
+  let v = await see()
+  assert.equal(v.result_text, 'Suy tim NYHA II')
+  assert.equal(v.prescription_items.length, 1)
+  assert.equal((await api('POST', `/api/visits/${visitId}/publish`, { token: doctor.token })).status, 200)
+  v = await see()
+  assert.equal(v.result_text, 'Nháp sửa lại, chưa công bố')
+})
+
+test('TC-API-17 mọi lỗi có dạng { code, message }', async () => {
+  const cases = [
+    [await api('GET', '/api/me'), 401, 'UNAUTHENTICATED'],
+    [await api('GET', '/api/patients', { token: patient.token }), 403, 'FORBIDDEN'],
+    [await api('GET', '/api/khong-ton-tai', { token: doctor.token }), 404, 'NOT_FOUND'],
+    [await api('POST', '/api/register', { body: {} }), 400, 'BAD_REQUEST'],
+    [await api('POST', `/api/visits/${visitId}/check-in`, { token: reception.token, body: {} }), 409, 'CONFLICT'],
+  ]
+  for (const [res, status, code] of cases) {
+    assert.equal(res.status, status)
+    assert.equal(res.body.code, code)
+    assert.equal(typeof res.body.message, 'string')
+  }
+  const badJson = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{sai' })
+  assert.equal(badJson.status, 400)
+  assert.equal((await badJson.json()).code, 'BAD_REQUEST')
+})
+
+test('TC-API-18 health check báo phiên bản, CSDL và số liệu yêu cầu', async () => {
+  const { body } = await api('GET', '/api/health')
+  assert.equal(body.status, 'ok')
+  assert.equal(body.version, require('../package.json').version)
+  assert.equal(body.database.ok, true)
+  assert.ok(body.requests.total > 0 && body.requests.p95Ms >= body.requests.p50Ms)
+  assert.equal(body.requests.errors5xx, 0)
+})
+
+test('TC-API-19 đăng nhập sai 10 lần thì bị chặn tạm thời, tài khoản khác không bị ảnh hưởng', async () => {
+  const body = { identifier: patient2.patientCode, password: 'wrong' }
+  for (let i = 0; i < 10; i++) assert.equal((await api('POST', '/api/login', { body })).status, 401)
+  const blocked = await api('POST', '/api/login', { body: { identifier: patient2.patientCode, password: PASS } })
+  assert.equal(blocked.status, 429)
+  assert.equal(blocked.body.code, 'TOO_MANY_REQUESTS')
+  assert.equal((await api('POST', '/api/login', { body: { identifier: patient.patientCode, password: PASS } })).status, 200)
+})
+
+test('TC-API-20 phân quyền: mỗi API nội bộ từ chối yêu cầu không token và sai vai trò', async () => {
+  const matrix = {
+    doctor: ['GET /api/patients', 'GET /api/stats/doctor', 'GET /api/doctor-schedules', 'GET /api/appointments', 'GET /api/templates', 'GET /api/icd10',
+      `GET /api/patients/${patient.id}/export`, `GET /api/patients/${patient.id}/medications`, `GET /api/patients/${patient.id}/alert-thresholds`,
+      `GET /api/visits/${visitId}/clinical-support`, `GET /api/visits/${visitId}/lab-orders`, `POST /api/visits/${visitId}/call`, `POST /api/visits/${visitId}/start`,
+      `PUT /api/visits/${visitId}/draft`, `POST /api/visits/${visitId}/publish`, `POST /api/visits/${visitId}/sign`, `POST /api/visits/${visitId}/ai-support`],
+    receptionist: ['POST /api/visits/reception', `POST /api/visits/${visitId}/check-in`],
+    patient: ['GET /api/visits/mine', 'GET /api/medications/mine', 'POST /api/visits'],
+  }
+  const tokens = { doctor: doctor.token, receptionist: reception.token, patient: patient.token }
+  for (const [allowed, routes] of Object.entries(matrix)) {
+    for (const route of routes) {
+      const [method, url] = route.split(' ')
+      const body = method === 'GET' ? undefined : {}
+      assert.equal((await api(method, url, { body })).status, 401, `${route} không token`)
+      for (const role of Object.keys(tokens).filter((r) => r !== allowed)) {
+        assert.equal((await api(method, url, { token: tokens[role], body })).status, 403, `${route} với vai trò ${role}`)
+      }
+    }
+  }
+})
+
+test('TC-API-21 tự đăng ký vai trò bác sĩ/nhân viên y tế bị chặn khi thiếu hoặc sai mã mời', async () => {
+  for (const role of ['doctor', 'receptionist']) {
+    for (const inviteCode of [undefined, 'sai-ma']) {
+      const res = await api('POST', '/api/register', { body: { fullName: 'Kẻ mạo danh', email: `fake-${role}@test.local`, password: PASS, role, inviteCode } })
+      assert.equal(res.status, 403)
+      assert.equal(res.body.code, 'FORBIDDEN')
+    }
+  }
+  assert.equal((await api('POST', '/api/login', { body: { identifier: 'fake-doctor@test.local', password: PASS } })).status, 401)
 })

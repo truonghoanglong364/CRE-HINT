@@ -1,3 +1,5 @@
+import { formatDateTime } from '../date'
+import { alertMessages, hasAlertCode, isAbnormal } from '../alerts'
 import { useEffect, useState } from 'react'
 import {
   HeartIcon,
@@ -58,10 +60,10 @@ function DoctorDashboard({
   }, [user.token])
 
   const reportingPatients = patients.filter((patient) => patient.weight != null)
-  const alertPatients = reportingPatients.filter(hasAbnormalReading)
+  const alertPatients = reportingPatients.filter((p) => isAbnormal(p.vitalAlerts))
   const stablePatients = reportingPatients.length - alertPatients.length
   const newestAlert = alertPatients[0]
-  const attentionCount = patients.filter((p) => (p.weight != null && hasAbnormalReading(p)) || p.medicationAlerts?.length > 0).length
+  const attentionCount = patients.filter((p) => isAbnormal(p.vitalAlerts) || p.medicationAlerts?.length > 0).length
   const recentPatients = reportingPatients.slice(0, 5)
 
   return (
@@ -234,25 +236,25 @@ function DoctorDashboard({
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px', margin: '14px 0' }}>
                   <div style={{ background: 'white', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--slate-200)' }}>
                     <span style={{ fontSize: '11px', color: 'var(--slate-400)', display: 'block' }}>Cân nặng</span>
-                    <strong style={{ fontSize: '16px', color: newestAlert.weight >= 68.8 ? 'var(--danger)' : 'var(--slate-800)' }}>
+                    <strong style={{ fontSize: '16px', color: hasAlertCode(newestAlert.vitalAlerts, 'WEIGHT_GAIN') ? 'var(--danger)' : 'var(--slate-800)' }}>
                       {newestAlert.weight} kg
                     </strong>
                   </div>
                   <div style={{ background: 'white', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--slate-200)' }}>
                     <span style={{ fontSize: '11px', color: 'var(--slate-400)', display: 'block' }}>Huyết áp</span>
-                    <strong style={{ fontSize: '16px', color: newestAlert.systolic >= 160 ? 'var(--danger)' : 'var(--slate-800)' }}>
+                    <strong style={{ fontSize: '16px', color: hasAlertCode(newestAlert.vitalAlerts, 'SYSTOLIC_HIGH') ? 'var(--danger)' : 'var(--slate-800)' }}>
                       {newestAlert.systolic}/{newestAlert.diastolic} mmHg
                     </strong>
                   </div>
                   <div style={{ background: 'white', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--slate-200)' }}>
                     <span style={{ fontSize: '11px', color: 'var(--slate-400)', display: 'block' }}>Nhịp tim</span>
-                    <strong style={{ fontSize: '16px', color: newestAlert.heartRate >= 100 ? 'var(--danger)' : 'var(--slate-800)' }}>
+                    <strong style={{ fontSize: '16px', color: hasAlertCode(newestAlert.vitalAlerts, 'HEART_RATE_HIGH') ? 'var(--danger)' : 'var(--slate-800)' }}>
                       {newestAlert.heartRate} bpm
                     </strong>
                   </div>
                   <div style={{ background: 'white', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--slate-200)' }}>
                     <span style={{ fontSize: '11px', color: 'var(--slate-400)', display: 'block' }}>SpO₂</span>
-                    <strong style={{ fontSize: '16px', color: newestAlert.spo2 <= 93 ? 'var(--danger)' : 'var(--slate-800)' }}>
+                    <strong style={{ fontSize: '16px', color: hasAlertCode(newestAlert.vitalAlerts, 'SPO2_LOW') ? 'var(--danger)' : 'var(--slate-800)' }}>
                       {newestAlert.spo2}%
                     </strong>
                   </div>
@@ -260,7 +262,7 @@ function DoctorDashboard({
 
                 <div style={{ fontSize: '13px', color: 'var(--danger-700)', fontWeight: '500' }}>
                   <strong>Dấu hiệu cảnh báo: </strong>
-                  {getReasons(newestAlert).join(' · ')}
+                  {alertMessages(newestAlert.vitalAlerts).join(' · ')}
                 </div>
               </div>
 
@@ -322,7 +324,7 @@ function DoctorDashboard({
                 </thead>
                 <tbody>
                   {recentPatients.map((patient) => {
-                    const isAlert = hasAbnormalReading(patient)
+                    const isAlert = isAbnormal(patient.vitalAlerts)
                     return (
                       <tr
                         key={patient.userId}
@@ -368,7 +370,7 @@ function DoctorDashboard({
                         </td>
 
                         <td style={{ padding: '14px 16px', color: 'var(--slate-500)', fontSize: '13px' }}>
-                          {new Date(patient.lastSubmittedAt).toLocaleString('vi-VN')}
+                          {formatDateTime(patient.lastSubmittedAt)}
                         </td>
 
                         <td style={{ padding: '14px 16px', textAlign: 'right' }}>
@@ -398,30 +400,6 @@ function DoctorDashboard({
         </section>
       </main>
     </div>
-  )
-}
-
-function getReasons(vitals) {
-  const reasons = []
-  if (vitals.weight >= 68.8) reasons.push('Cân nặng tăng (nguy cơ ứ dịch)')
-  if (vitals.systolic >= 160) reasons.push('Tăng huyết áp tâm thu')
-  if (vitals.heartRate >= 100) reasons.push('Nhịp nhanh > 100 bpm')
-  if (vitals.spo2 <= 93) reasons.push('SpO₂ giảm ≤ 93%')
-  if (vitals.dyspnea) reasons.push('Khó thở khi gắng sức')
-  if (vitals.edema) reasons.push('Phù chi dưới')
-  if (vitals.chestPain) reasons.push('Đau tức ngực')
-  return reasons.length ? reasons : ['Chỉ số bình thường']
-}
-
-function hasAbnormalReading(patient) {
-  return (
-    patient.weight >= 68.8 ||
-    patient.systolic >= 160 ||
-    patient.heartRate >= 100 ||
-    patient.spo2 <= 93 ||
-    Boolean(patient.dyspnea) ||
-    Boolean(patient.edema) ||
-    Boolean(patient.chestPain)
   )
 }
 

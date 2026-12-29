@@ -1,5 +1,4 @@
--- Lược đồ CSDL CRE-HINT, sinh tự động từ backend/database.js (initDatabase) trên SQLite trống.
--- Sinh lại: chạy server trên file CSDL trống rồi đọc sqlite_master (19 bảng nếu CSDL cũ còn users_legacy).
+-- Lược đồ CSDL CRE-HINT (19 bảng), sinh từ backend/database.js bằng backend/scripts/dump-schema.js.
 
 CREATE TABLE users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,7 +46,7 @@ CREATE TABLE visits (
   room TEXT,
   queue_number INTEGER,
   status TEXT NOT NULL DEFAULT 'registered'
-    CHECK(status IN ('registered', 'waiting', 'called', 'in_progress', 'waiting_result', 'completed', 'absent')),
+        CHECK(status IN ('registered', 'waiting', 'called', 'in_progress', 'waiting_result', 'completed', 'absent')),
   exam_notes TEXT,
   test_instruction TEXT,
   result_due_at TEXT,
@@ -248,6 +247,21 @@ CREATE TABLE drug_interactions (
   recommendation_vi TEXT
 );
 
+CREATE TABLE alert_thresholds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id INTEGER NOT NULL UNIQUE,
+  systolic_high INTEGER NOT NULL,
+  heart_rate_high INTEGER NOT NULL,
+  spo2_low INTEGER NOT NULL,
+  weight_gain_kg REAL NOT NULL,
+  weight_window_days INTEGER NOT NULL,
+  baseline_weight REAL,
+  updated_by INTEGER,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (patient_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
 CREATE INDEX idx_visits_date_queue ON visits(visit_date, queue_number);
 
 CREATE INDEX idx_visits_patient ON visits(patient_id);
@@ -261,4 +275,3 @@ CREATE INDEX idx_notifications_user ON notifications(user_id);
 CREATE INDEX idx_visit_versions_visit ON visit_versions(visit_id, version_no);
 
 CREATE INDEX idx_patient_meds_patient ON patient_medications(patient_id, status);
-

@@ -1,3 +1,7 @@
+import { formatDateTime } from '../date'
+import { alertMessages, hasAlertCode, isAbnormal } from '../alerts'
+import ThresholdEditor from '../components/ThresholdEditor'
+import TrendChart from '../components/TrendChart'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftIcon,
@@ -23,15 +27,18 @@ const EMPTY_VITALS = {
 
 function PatientDetail({ patient, authToken, vitals, hasAlert, onBack }) {
   const [history, setHistory] = useState([])
+  const [thresholds, setThresholds] = useState(null)
+  const [thresholdVersion, setThresholdVersion] = useState(0)
   const [medReport, setMedReport] = useState(null)
   const [exporting, setExporting] = useState(false)
   const currentVitals = patient
     ? patient.weight != null ? patient : EMPTY_VITALS
     : vitals
   const hasCurrentVitals = currentVitals.weight != null
-  const currentAlert = hasCurrentVitals
-    ? isAbnormalReading(currentVitals)
-    : !patient && hasAlert
+  // Lịch sử vừa tải mang cảnh báo tính theo ngưỡng mới nhất; chưa có thì dùng dữ liệu từ danh sách.
+  const vitalAlerts = history[0]?.alerts ?? currentVitals.vitalAlerts ?? currentVitals.alerts ?? []
+  const currentAlert = hasCurrentVitals ? isAbnormal(vitalAlerts) : !patient && hasAlert
+  const flagged = (code) => hasAlertCode(vitalAlerts, code)
 
   useEffect(() => {
     if (!patient?.userId) return
@@ -43,7 +50,10 @@ function PatientDetail({ patient, authToken, vitals, hasAlert, onBack }) {
           { headers: { Authorization: `Bearer ${authToken}` } }
         )
         const data = await response.json()
-        if (response.ok) setHistory(data.vitals || [])
+        if (response.ok) {
+          setHistory(data.vitals || [])
+          setThresholds(data.thresholds)
+        }
       } catch (error) {
         console.error('Không thể tải lịch sử chỉ số:', error)
       }
@@ -63,7 +73,7 @@ function PatientDetail({ patient, authToken, vitals, hasAlert, onBack }) {
 
     loadHistory()
     loadMedications()
-  }, [patient?.userId, authToken])
+  }, [patient?.userId, authToken, thresholdVersion])
 
   const exportRecord = async () => {
     if (!patient?.userId) return
@@ -107,7 +117,7 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
           if (v.dyspnea) syms.push('Khó thở')
           if (v.edema) syms.push('Phù chi dưới')
           if (v.chestPain) syms.push('Đau ngực')
-          html += `<tr><td>${new Date(v.createdAt).toLocaleString('vi-VN')}</td><td>${v.weight} kg</td><td>${v.systolic}/${v.diastolic} mmHg</td><td>${v.heartRate} bpm</td><td>${v.spo2}%</td><td>${syms.join(', ') || 'Không ghi nhận'}</td></tr>`
+          html += `<tr><td>${formatDateTime(v.createdAt)}</td><td>${v.weight} kg</td><td>${v.systolic}/${v.diastolic} mmHg</td><td>${v.heartRate} bpm</td><td>${v.spo2}%</td><td>${syms.join(', ') || 'Không ghi nhận'}</td></tr>`
         }
         html += `</table>`
       }
@@ -129,7 +139,7 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
             html += `</table>`
           }
           if (v.prescription) html += `<p><strong>Lời dặn & hướng dẫn:</strong><br>${v.prescription.replace(/\n/g, '<br>')}</p>`
-          if (v.followUpAt) html += `<p><strong>Lịch tái khám:</strong> ${v.followUpAt}</p>`
+          if (v.followUpAt) html += `<p><strong>Lịch tái khám:</strong> ${formatDateTime(v.followUpAt)}</p>`
           html += `</div>`
         }
       }
@@ -211,10 +221,8 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
               <AlertTriangleIcon size={22} />
             </div>
             <div>
-              <strong>Phát hiện chỉ số cảnh báo vượt ngưỡng an toàn</strong>
-              <p>
-                Bệnh nhân có chỉ số sinh hiệu hoặc triệu chứng gợi ý ứ dịch / suy tim mất bù. Cần xem xét điều chỉnh liều thuốc lợi tiểu hoặc hẹn tái khám sớm.
-              </p>
+              <strong>Lần đo gần nhất có dấu hiệu cần chú ý</strong>
+              <p>{alertMessages(vitalAlerts).join(' · ')}</p>
             </div>
           </div>
         )}
@@ -229,11 +237,11 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
           </div>
 
           <div className="vital-grid">
-            <div className={`vital-card ${currentVitals.weight >= 68.8 ? 'vital-card-alert' : ''}`}>
+            <div className={`vital-card ${flagged('WEIGHT_GAIN') ? 'vital-card-alert' : ''}`}>
               <div className="vital-top">
                 <span className="vital-icon"><ScaleIcon size={20} /></span>
-                <span className={currentVitals.weight >= 68.8 ? 'alert-badge' : 'normal-badge'}>
-                  ● {currentVitals.weight >= 68.8 ? 'Tăng cân' : 'Bình thường'}
+                <span className={flagged('WEIGHT_GAIN') ? 'alert-badge' : 'normal-badge'}>
+                  ● {flagged('WEIGHT_GAIN') ? 'Tăng cân' : 'Bình thường'}
                 </span>
               </div>
               <p>Cân nặng</p>
@@ -243,11 +251,11 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
               </div>
             </div>
 
-            <div className={`vital-card ${currentVitals.systolic >= 160 ? 'vital-card-alert' : ''}`}>
+            <div className={`vital-card ${flagged('SYSTOLIC_HIGH') ? 'vital-card-alert' : ''}`}>
               <div className="vital-top">
                 <span className="vital-icon"><BloodPressureIcon size={20} /></span>
-                <span className={currentVitals.systolic >= 160 ? 'alert-badge' : 'normal-badge'}>
-                  ● {currentVitals.systolic >= 160 ? 'Huyết áp cao' : 'Bình thường'}
+                <span className={flagged('SYSTOLIC_HIGH') ? 'alert-badge' : 'normal-badge'}>
+                  ● {flagged('SYSTOLIC_HIGH') ? 'Huyết áp cao' : 'Bình thường'}
                 </span>
               </div>
               <p>Huyết áp</p>
@@ -257,11 +265,11 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
               </div>
             </div>
 
-            <div className={`vital-card ${currentVitals.heartRate >= 100 ? 'vital-card-alert' : ''}`}>
+            <div className={`vital-card ${flagged('HEART_RATE_HIGH') ? 'vital-card-alert' : ''}`}>
               <div className="vital-top">
                 <span className="vital-icon"><PulseIcon size={20} /></span>
-                <span className={currentVitals.heartRate >= 100 ? 'alert-badge' : 'normal-badge'}>
-                  ● {currentVitals.heartRate >= 100 ? 'Nhịp nhanh' : 'Bình thường'}
+                <span className={flagged('HEART_RATE_HIGH') ? 'alert-badge' : 'normal-badge'}>
+                  ● {flagged('HEART_RATE_HIGH') ? 'Nhịp nhanh' : 'Bình thường'}
                 </span>
               </div>
               <p>Nhịp tim</p>
@@ -271,11 +279,11 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
               </div>
             </div>
 
-            <div className={`vital-card ${currentVitals.spo2 != null && currentVitals.spo2 <= 93 ? 'vital-card-alert' : ''}`}>
+            <div className={`vital-card ${flagged('SPO2_LOW') ? 'vital-card-alert' : ''}`}>
               <div className="vital-top">
                 <span className="vital-icon"><OxygenIcon size={20} /></span>
-                <span className={currentVitals.spo2 != null && currentVitals.spo2 <= 93 ? 'alert-badge' : 'normal-badge'}>
-                  ● {currentVitals.spo2 != null && currentVitals.spo2 <= 93 ? 'Thiếu oxy' : 'Bình thường'}
+                <span className={flagged('SPO2_LOW') ? 'alert-badge' : 'normal-badge'}>
+                  ● {flagged('SPO2_LOW') ? 'Thiếu oxy' : 'Bình thường'}
                 </span>
               </div>
               <p>SpO₂</p>
@@ -286,6 +294,27 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
             </div>
           </div>
         </section>
+
+        {patient?.userId && history.length > 0 && (
+          <section className="feature-card" style={{ marginBottom: '24px' }}>
+            <div className="section-title">
+              <div>
+                <h2>Xu hướng sinh hiệu</h2>
+                <p>Vẽ từ các lần đo tại quầy tiếp nhận</p>
+              </div>
+            </div>
+            <div className="trend-grid">
+              <TrendChart records={history} metric="weight" />
+              <TrendChart records={history} metric="systolic" threshold={thresholds?.systolicHigh} />
+              <TrendChart records={history} metric="heartRate" threshold={thresholds?.heartRateHigh} />
+              <TrendChart records={history} metric="spo2" threshold={thresholds?.spo2Low} />
+            </div>
+          </section>
+        )}
+
+        {patient?.userId && authToken && (
+          <ThresholdEditor userId={patient.userId} authToken={authToken} onSaved={() => setThresholdVersion((n) => n + 1)} />
+        )}
 
         {/* Symptoms and Meds */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
@@ -363,7 +392,7 @@ th { background: #f8fafc; font-weight: 600; color: #475569; }
                     return (
                       <tr key={record.id} style={{ borderBottom: '1px solid var(--slate-100)' }}>
                         <td style={{ padding: '12px 14px', color: 'var(--slate-600)' }}>
-                          {new Date(record.createdAt).toLocaleString('vi-VN')}
+                          {formatDateTime(record.createdAt)}
                         </td>
                         <td style={{ padding: '12px 14px', fontWeight: 'bold' }}>
                           {record.weight} kg
@@ -520,18 +549,6 @@ function MedicationAdherence({ report }) {
         </>
       )}
     </section>
-  )
-}
-
-function isAbnormalReading(patient) {
-  return (
-    patient.weight >= 68.8 ||
-    patient.systolic >= 160 ||
-    patient.heartRate >= 100 ||
-    patient.spo2 <= 93 ||
-    Boolean(patient.dyspnea) ||
-    Boolean(patient.edema) ||
-    Boolean(patient.chestPain)
   )
 }
 

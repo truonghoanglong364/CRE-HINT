@@ -4,12 +4,13 @@ info:
   version: 1.1.0
   description: |
     API REST của CRE-HINT (quản lý bệnh nhân suy tim ngoại trú), viết theo mã thật trong `backend/server.js`.
-    55 thao tác, tất cả nằm dưới `/api`. Dữ liệu ví dụ là dữ liệu mẫu (synthetic).
+    58 thao tác, tất cả nằm dưới `/api`. Dữ liệu ví dụ là dữ liệu mẫu (synthetic).
 
     **Xác thực:** gọi `POST /api/login` để nhận JWT (hết hạn sau 12 giờ), gửi kèm header `Authorization: Bearer <token>`.
     Thiếu hoặc sai token trả **401**; sai vai trò trả **403** (middleware `allowRoles`).
 
-    **Lỗi:** mọi lỗi trả JSON `{ "message": "<thông báo tiếng Việt>" }`.
+    **Lỗi:** mọi phản hồi lỗi có cùng dạng `{ "code": "<MÃ_LỖI>", "message": "<thông báo tiếng Việt>" }`, kể cả đường dẫn `/api/*` không tồn tại
+    và JSON sai cú pháp. `code` cố định theo mã HTTP (xem schema `Error`), dùng cho chương trình; `message` để hiển thị.
 
     **Phiên bản API:** chưa đánh số phiên bản trong URI (`/api/...`); thay đổi phá vỡ hợp đồng sẽ đưa sang `/api/v2`.
     **Phân trang:** chưa có; các danh sách lớn được giới hạn cứng (thông báo 30, lịch hẹn 50, ICD-10 20).
@@ -63,31 +64,37 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { message: 'Vui lòng nhập đầy đủ thông tin!' }
+          example: { code: BAD_REQUEST, message: 'Vui lòng nhập đầy đủ thông tin!' }
     Unauthorized:
       description: Thiếu token, token hết hạn hoặc sai thông tin đăng nhập
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { message: 'Vui lòng đăng nhập lại!' }
+          example: { code: UNAUTHENTICATED, message: 'Vui lòng đăng nhập lại!' }
     Forbidden:
       description: Vai trò không được phép
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { message: 'Bạn không có quyền thực hiện thao tác này.' }
+          example: { code: FORBIDDEN, message: 'Bạn không có quyền thực hiện thao tác này.' }
     NotFound:
       description: Không tìm thấy bản ghi
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { message: 'Không tìm thấy lượt khám!' }
+          example: { code: NOT_FOUND, message: 'Không tìm thấy lượt khám!' }
     Conflict:
       description: Xung đột trạng thái
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { message: 'Lượt khám này đã được tiếp nhận.' }
+          example: { code: CONFLICT, message: 'Lượt khám này đã được tiếp nhận.' }
+    TooManyRequests:
+      description: Đăng nhập sai quá 10 lần trong 15 phút (theo IP và tài khoản)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { code: TOO_MANY_REQUESTS, message: 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.' }
     ServerError:
       description: Lỗi máy chủ
       content:
@@ -110,9 +117,29 @@ components:
   schemas:
     Error:
       type: object
-      required: [message]
+      required: [code, message]
       properties:
+        code:
+          type: string
+          enum: [BAD_REQUEST, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, CONFLICT, PAYLOAD_TOO_LARGE, TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
         message: { type: string }
+    VitalAlert:
+      type: object
+      description: Cảnh báo do server tính theo ngưỡng của bệnh nhân (`backend/alerts.js`).
+      properties:
+        code: { type: string, enum: [WEIGHT_GAIN, SYSTOLIC_HIGH, HEART_RATE_HIGH, SPO2_LOW, DYSPNEA, EDEMA, CHEST_PAIN] }
+        message: { type: string, example: 'Tăng 2,4 kg so với 3 ngày trước đó' }
+    AlertThresholds:
+      type: object
+      required: [systolicHigh, heartRateHigh, spo2Low, weightGainKg, weightWindowDays]
+      properties:
+        systolicHigh: { type: integer, example: 160, description: 'Cảnh báo khi huyết áp tâm thu từ mức này' }
+        heartRateHigh: { type: integer, example: 100 }
+        spo2Low: { type: integer, example: 93, description: 'Cảnh báo khi SpO2 từ mức này trở xuống' }
+        weightGainKg: { type: number, example: 2 }
+        weightWindowDays: { type: integer, example: 3 }
+        baselineWeight: { type: number, nullable: true, example: null }
+        isCustom: { type: boolean, readOnly: true, description: 'false khi đang dùng ngưỡng mặc định' }
     Role:
       type: string
       enum: [patient, doctor, receptionist]
@@ -145,6 +172,7 @@ components:
             id: { type: integer }
             userId: { type: integer }
             visitId: { type: integer, nullable: true }
+            alerts: { type: array, items: { $ref: '#/components/schemas/VitalAlert' } }
             createdAt: { type: string, example: '2026-12-19 05:41:02' }
     VisitStatus:
       type: string
@@ -295,14 +323,22 @@ paths:
   /api/health:
     get:
       tags: [Hệ thống]
-      summary: Kiểm tra server
+      summary: Health check kèm trạng thái CSDL và số liệu vận hành
       security: []
       responses:
         '200':
           description: Server đang chạy
           content:
             application/json:
-              example: { message: 'CRE-HINT Backend đang hoạt động!' }
+              example:
+                message: 'CRE-HINT Backend đang hoạt động!'
+                status: ok
+                version: 1.1.0
+                commit: null
+                uptimeSeconds: 3600
+                database: { ok: true, latencyMs: 0.2 }
+                requests: { since: '2026-12-29T14:35:36.961Z', total: 1250, errors5xx: 0, sampleSize: 1000, p50Ms: 1.4, p95Ms: 4.2 }
+        '503': { description: Không kết nối được CSDL (`status = degraded`) }
 
   /api/register:
     post:
@@ -311,7 +347,7 @@ paths:
       security: []
       description: |
         Bệnh nhân không cần email, đăng nhập bằng mã bệnh nhân. Vai trò khác bắt buộc email.
-        Giới hạn đã biết: endpoint chưa chặn tự đăng ký vai trò doctor/receptionist.
+        Vai trò doctor/receptionist cần `inviteCode` khớp biến môi trường `STAFF_INVITE_CODE`; server chưa cấu hình mã thì luôn trả 403.
       requestBody:
         required: true
         content:
@@ -323,6 +359,7 @@ paths:
                 fullName: { type: string }
                 email: { type: string, format: email }
                 password: { type: string }
+                inviteCode: { type: string, description: 'Mã mời, chỉ cần cho doctor/receptionist' }
                 role: { $ref: '#/components/schemas/Role' }
             example: { fullName: 'Bệnh nhân mẫu', password: '<mật khẩu>', role: patient }
       responses:
@@ -332,6 +369,7 @@ paths:
             application/json:
               example: { message: 'Đăng ký tài khoản thành công!', user: { id: 21, fullName: 'Bệnh nhân mẫu', email: null, role: patient, patientCode: BN0014 } }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Email đã được đăng ký, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -364,6 +402,7 @@ paths:
                   user: { $ref: '#/components/schemas/User' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /api/me:
     get:
@@ -394,6 +433,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  thresholds: { $ref: '#/components/schemas/AlertThresholds' }
                   vitals: { type: array, items: { $ref: '#/components/schemas/VitalsRecord' } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -421,6 +461,7 @@ paths:
                         fullName: { type: string }
                         systolic: { type: integer, nullable: true }
                         lastSubmittedAt: { type: string, nullable: true }
+                        vitalAlerts: { type: array, items: { $ref: '#/components/schemas/VitalAlert' } }
                         medicationAdherence: { type: integer, nullable: true }
                         medicationAlerts: { type: array, items: { type: string } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -437,6 +478,63 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MedicationReport' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/patients/{userId}/alert-thresholds:
+    parameters: [ { $ref: '#/components/parameters/UserId' } ]
+    get:
+      tags: [Bệnh nhân]
+      summary: Xem ngưỡng cảnh báo của một bệnh nhân (bác sĩ)
+      responses:
+        '200':
+          description: Ngưỡng đang áp dụng và ngưỡng mặc định
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thresholds: { $ref: '#/components/schemas/AlertThresholds' }
+                  defaults: { $ref: '#/components/schemas/AlertThresholds' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Bệnh nhân]
+      summary: Đặt ngưỡng cảnh báo riêng cho một bệnh nhân (bác sĩ)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlertThresholds' }
+      responses:
+        '200':
+          description: Ngưỡng đang áp dụng và ngưỡng mặc định
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thresholds: { $ref: '#/components/schemas/AlertThresholds' }
+                  defaults: { $ref: '#/components/schemas/AlertThresholds' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Bệnh nhân]
+      summary: Đặt lại về ngưỡng mặc định (bác sĩ)
+      responses:
+        '200':
+          description: Ngưỡng đang áp dụng và ngưỡng mặc định
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thresholds: { $ref: '#/components/schemas/AlertThresholds' }
+                  defaults: { $ref: '#/components/schemas/AlertThresholds' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/patients/{userId}/profile:
     put:

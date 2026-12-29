@@ -713,41 +713,6 @@
   font-weight: var(--fw-medium);
 }
 
-.fake-chart {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  height: 180px;
-  padding: var(--sp-4) var(--sp-2) 0;
-  gap: var(--sp-3);
-  border-bottom: 1px dashed var(--slate-200);
-  margin-bottom: var(--sp-3);
-}
-
-.fake-chart > div {
-  flex: 1;
-  background: linear-gradient(180deg, var(--primary-400) 0%, var(--primary-600) 100%);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  transition: all var(--transition-fast);
-  cursor: pointer;
-  position: relative;
-}
-
-.fake-chart > div:hover {
-  background: linear-gradient(180deg, var(--primary-300) 0%, var(--primary-500) 100%);
-  transform: scaleY(1.04);
-  transform-origin: bottom;
-}
-
-.chart-labels {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-  color: var(--slate-400);
-  font-weight: var(--fw-semibold);
-  padding: 0 var(--sp-2);
-}
-
 /* Medication Item */
 .medication {
   display: flex;
@@ -1687,3 +1652,53 @@
 .skip-log strong { color: var(--slate-800); }
 .skip-log .skip-side-effect { color: var(--danger-700); }
 @media (max-width: 640px) { .med-history-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* Biểu đồ xu hướng và ngưỡng cảnh báo theo bệnh nhân */
+.trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 18px; }
+.trend-chart { margin: 0; }
+.trend-chart figcaption { font-size: 13px; font-weight: 600; color: var(--slate-600); margin-bottom: 4px; }
+.trend-chart svg { width: 100%; height: auto; display: block; }
+.trend-axis { stroke: var(--slate-200); }
+.trend-line { fill: none; stroke: var(--primary); stroke-width: 2.5; stroke-linejoin: round; }
+.trend-dot { fill: white; stroke: var(--primary); stroke-width: 2.5; }
+.trend-value { font-size: 12px; font-weight: 700; fill: var(--slate-800); }
+.trend-date { font-size: 11px; fill: var(--slate-500); }
+.trend-threshold { stroke: var(--danger); stroke-dasharray: 5 4; }
+.trend-threshold-label { font-size: 11px; fill: var(--danger-700); }
+.trend-empty { font-size: 13px; color: var(--slate-500); }
+.threshold-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+.threshold-grid label > span { display: block; font-size: 13px; font-weight: 600; color: var(--slate-600); margin-bottom: 6px; }
+.threshold-grid label > div { display: flex; align-items: center; gap: 8px; }
+.threshold-grid input { width: 96px; padding: 9px 10px; border: 1px solid var(--slate-200); border-radius: var(--radius-md); font: inherit; }
+.threshold-grid em { font-style: normal; font-size: 13px; color: var(--slate-500); }
+.threshold-actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; }
+.threshold-reset { padding: 10px 14px; border: 1px solid var(--slate-200); border-radius: var(--radius-md); background: white; font: inherit; font-size: 14px; cursor: pointer; }
+.threshold-custom { white-space: nowrap; }
+
+/* Trang Lịch làm việc */
+.schedule-form-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin-top: 14px; }
+.schedule-form-row label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--slate-600); }
+.schedule-form-row input, .schedule-form-row select { padding: 9px 10px; border: 1px solid var(--slate-200); border-radius: var(--radius-md); font: inherit; background: white; }
+.schedule-table { margin-top: 18px; }
+.schedule-table-header, .schedule-row { display: grid; grid-template-columns: 1.2fr 1.4fr 1fr 1.2fr 0.6fr; gap: 10px; align-items: center; padding: 11px 12px; border-bottom: 1px solid var(--slate-100); font-size: 14px; }
+.schedule-table-header { font-size: 12px; font-weight: 700; color: var(--slate-500); background: var(--slate-50); }
+.schedule-day { font-weight: 600; }
+.schedule-inactive { opacity: 0.6; }
+.toggle-btn, .delete-btn { padding: 6px 12px; border: 1px solid var(--slate-200); border-radius: var(--radius-md); background: white; font: inherit; font-size: 13px; cursor: pointer; }
+.toggle-btn.active { color: var(--primary); border-color: var(--primary); }
+.delete-btn { color: var(--danger-700); }
+.override-list { margin-top: 16px; }
+.override-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 12px; border-bottom: 1px solid var(--slate-100); }
+
+/* Trang Lịch hẹn khám của bác sĩ */
+.doctor-appointment-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.doctor-appointment-stat { padding: 16px 18px; background: white; border: 1px solid var(--slate-200); border-radius: var(--radius-lg); }
+.doctor-appointment-stat span { display: block; font-size: 13px; color: var(--slate-500); }
+.doctor-appointment-stat strong { font-size: 26px; color: var(--slate-900); }
+.patient-filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.filter-btn { padding: 8px 14px; border: 1px solid var(--slate-200); border-radius: var(--radius-pill); background: white; font: inherit; font-size: 13px; cursor: pointer; }
+.filter-btn.active { background: var(--primary); border-color: var(--primary); color: white; }
+.override-reason { margin-left: 12px; color: var(--slate-600); }
+
+.queue-patient p strong { display: inline; font-size: inherit; margin: 0; }
+.queue-actions button { white-space: nowrap; }

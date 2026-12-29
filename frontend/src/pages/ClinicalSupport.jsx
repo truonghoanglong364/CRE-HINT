@@ -1,3 +1,4 @@
+import { formatDateTime } from '../date'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeftIcon,
@@ -264,7 +265,7 @@ function ClinicalSupport({ user, visit, onBack }) {
               <h1>Hỗ trợ chuyên môn AI-CDSS</h1>
               <span className="simulation-badge">
                 <SparklesIcon size={14} style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: '4px' }} />
-                Mô hình suy luận hỗ trợ
+                Mô phỏng bằng luật cố định, không phải AI học máy
               </span>
             </div>
             <p>
@@ -319,7 +320,7 @@ function ClinicalSupport({ user, visit, onBack }) {
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                 <strong style={{ color: 'var(--slate-900)' }}>Nguồn: {data.hospitalData.source_system}</strong>
                 <span style={{ fontSize: '12px', color: 'var(--slate-500)' }}>
-                  Thời gian nhận: {new Date(data.hospitalData.received_at).toLocaleString('vi-VN')}
+                  Thời gian nhận: {formatDateTime(data.hospitalData.received_at)}
                 </span>
               </div>
 
@@ -576,7 +577,7 @@ function ClinicalSupport({ user, visit, onBack }) {
                     }}
                   >
                     <span>
-                      Phiên bản <strong>#{version.version_no}</strong> · {new Date(version.created_at).toLocaleString('vi-VN')}
+                      Phiên bản <strong>#{version.version_no}</strong> · {formatDateTime(version.created_at)}
                     </span>
                     <button
                       type="button"

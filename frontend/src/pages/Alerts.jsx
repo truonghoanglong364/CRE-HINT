@@ -1,3 +1,5 @@
+import { formatDateTime } from '../date'
+import { alertMessages, hasAlertCode, isAbnormal } from '../alerts'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftIcon,
@@ -150,23 +152,23 @@ function Alerts({ user, onBack, onViewPatient }) {
 
                   {patient.lastSubmittedAt && (
                     <p style={{ fontSize: '12px', color: 'var(--slate-400)', margin: '0 0 10px' }}>
-                      Đo lần cuối: {new Date(patient.lastSubmittedAt).toLocaleString('vi-VN')}
+                      Đo lần cuối: {formatDateTime(patient.lastSubmittedAt)}
                     </p>
                   )}
 
                   {patient.weight != null && (
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
                     <span style={{ background: 'var(--slate-50)', border: '1px solid var(--slate-200)', padding: '4px 10px', borderRadius: 'var(--radius-md)', fontSize: '13px' }}>
-                      Cân nặng: <strong style={{ color: patient.weight >= 68.8 ? 'var(--danger)' : 'inherit' }}>{patient.weight} kg</strong>
+                      Cân nặng: <strong style={{ color: hasAlertCode(patient.vitalAlerts, 'WEIGHT_GAIN') ? 'var(--danger)' : 'inherit' }}>{patient.weight} kg</strong>
                     </span>
                     <span style={{ background: 'var(--slate-50)', border: '1px solid var(--slate-200)', padding: '4px 10px', borderRadius: 'var(--radius-md)', fontSize: '13px' }}>
-                      Huyết áp: <strong style={{ color: patient.systolic >= 160 ? 'var(--danger)' : 'inherit' }}>{patient.systolic}/{patient.diastolic} mmHg</strong>
+                      Huyết áp: <strong style={{ color: hasAlertCode(patient.vitalAlerts, 'SYSTOLIC_HIGH') ? 'var(--danger)' : 'inherit' }}>{patient.systolic}/{patient.diastolic} mmHg</strong>
                     </span>
                     <span style={{ background: 'var(--slate-50)', border: '1px solid var(--slate-200)', padding: '4px 10px', borderRadius: 'var(--radius-md)', fontSize: '13px' }}>
-                      Nhịp tim: <strong style={{ color: patient.heartRate >= 100 ? 'var(--danger)' : 'inherit' }}>{patient.heartRate} bpm</strong>
+                      Nhịp tim: <strong style={{ color: hasAlertCode(patient.vitalAlerts, 'HEART_RATE_HIGH') ? 'var(--danger)' : 'inherit' }}>{patient.heartRate} bpm</strong>
                     </span>
                     <span style={{ background: 'var(--slate-50)', border: '1px solid var(--slate-200)', padding: '4px 10px', borderRadius: 'var(--radius-md)', fontSize: '13px' }}>
-                      SpO₂: <strong style={{ color: patient.spo2 <= 93 ? 'var(--danger)' : 'inherit' }}>{patient.spo2}%</strong>
+                      SpO₂: <strong style={{ color: hasAlertCode(patient.vitalAlerts, 'SPO2_LOW') ? 'var(--danger)' : 'inherit' }}>{patient.spo2}%</strong>
                     </span>
                   </div>
                   )}
@@ -195,37 +197,16 @@ function Alerts({ user, onBack, onViewPatient }) {
 }
 
 function needsAttention(patient) {
-  return (patient.weight != null && isAbnormalReading(patient)) || patient.medicationAlerts?.length > 0
+  return isAbnormal(patient.vitalAlerts) || patient.medicationAlerts?.length > 0
 }
 
 function getReasons(patient) {
-  const reasons = []
-  if (patient.weight != null) {
-    if (patient.weight >= 68.8) reasons.push('Cân nặng tăng nguy cơ ứ dịch')
-    if (patient.systolic >= 160) reasons.push('Tăng huyết áp tâm thu')
-    if (patient.heartRate >= 100) reasons.push('Nhịp tim nhanh')
-    if (patient.spo2 <= 93) reasons.push('SpO₂ giảm')
-    if (patient.dyspnea) reasons.push('Khó thở khi gắng sức')
-    if (patient.edema) reasons.push('Phù chi dưới')
-    if (patient.chestPain) reasons.push('Đau tức ngực')
-  }
+  const reasons = alertMessages(patient.vitalAlerts)
   if (patient.medicationAdherence != null && patient.medicationAlerts?.length > 0) {
     reasons.push(`Tuân thủ thuốc 7 ngày ${patient.medicationAdherence}%`)
   }
   reasons.push(...(patient.medicationAlerts || []))
   return reasons.length ? reasons : ['Chỉ số bất thường']
-}
-
-function isAbnormalReading(patient) {
-  return (
-    patient.weight >= 68.8 ||
-    patient.systolic >= 160 ||
-    patient.heartRate >= 100 ||
-    patient.spo2 <= 93 ||
-    Boolean(patient.dyspnea) ||
-    Boolean(patient.edema) ||
-    Boolean(patient.chestPain)
-  )
 }
 
 export default Alerts

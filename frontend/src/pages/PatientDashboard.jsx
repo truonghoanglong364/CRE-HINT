@@ -1,5 +1,8 @@
+import { alertMessages, hasAlertCode } from '../alerts'
+import NextAppointment from '../components/NextAppointment'
+import TrendChart from '../components/TrendChart'
 import { useEffect, useState } from 'react'
-import { localToday } from '../date'
+import { formatDateTime, localToday } from '../date'
 import {
   HeartIcon,
   FileTextIcon,
@@ -29,6 +32,7 @@ function PatientDashboard({
   hasAlert,
 }) {
   const hasVitals = vitals.weight != null
+  const flagged = (code) => hasAlertCode(vitals.alerts, code)
 
   const getInitials = (name) => {
     if (!name) return 'BN'
@@ -37,11 +41,7 @@ function PatientDashboard({
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
   }
 
-  // Symptoms tracking
-  const activeSymptoms = []
-  if (vitals.dyspnea) activeSymptoms.push('Khó thở khi gắng sức / nằm')
-  if (vitals.edema) activeSymptoms.push('Phù 2 chi dưới')
-  if (vitals.chestPain) activeSymptoms.push('Cảm giác đau tức ngực')
+  const alertTexts = alertMessages(vitals.alerts)
 
   return (
     <div className="dashboard-page">
@@ -114,15 +114,15 @@ function PatientDashboard({
 
             <p>
               {hasAlert
-                ? "Một số chỉ số hoặc triệu chứng ghi nhận ở lần khám gần nhất nằm ngoài ngưỡng an toàn cho bệnh nhân suy tim. Bác sĩ chuyên khoa đã được gửi cảnh báo và đang rà soát."
+                ? "Một số chỉ số hoặc triệu chứng ghi nhận ở lần khám gần nhất nằm ngoài ngưỡng theo dõi của bạn. Bác sĩ phụ trách đã được thông báo."
                 : hasVitals
                   ? "Các chỉ số cân nặng, huyết áp, nhịp tim và SpO₂ gần nhất đều nằm trong ngưỡng an toàn cho phép."
                   : "Sinh hiệu sẽ được nhân viên y tế đo và cập nhật khi bạn đến khám."}
             </p>
 
-            {activeSymptoms.length > 0 && (
+            {alertTexts.length > 0 && (
               <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
-                {activeSymptoms.map((symptom, idx) => (
+                {alertTexts.map((symptom, idx) => (
                   <span
                     key={idx}
                     style={{
@@ -137,7 +137,7 @@ function PatientDashboard({
                       gap: '4px'
                     }}
                   >
-                    ⚠ Triệu chứng: {symptom}
+                    ⚠ {symptom}
                   </span>
                 ))}
               </div>
@@ -154,7 +154,7 @@ function PatientDashboard({
               <h2>Chỉ số đo gần nhất</h2>
               <p>
                 {vitals.createdAt
-                  ? `Đo tại cơ sở y tế lúc ${new Date(vitals.createdAt).toLocaleString('vi-VN')}`
+                  ? `Đo tại cơ sở y tế lúc ${formatDateTime(vitals.createdAt)}`
                   : 'Chưa có dữ liệu sinh hiệu'}
               </p>
             </div>
@@ -174,13 +174,13 @@ function PatientDashboard({
               value={vitals.weight != null ? vitals.weight : '--'}
               unit="kg"
               status={
-                hasAlert && vitals.weight >= 68.8
+                flagged('WEIGHT_GAIN')
                   ? "Tăng cân (Cảnh báo)"
                   : hasVitals
                     ? "Trong ngưỡng"
                     : "Chưa ghi nhận"
               }
-              isAlert={hasAlert && vitals.weight >= 68.8}
+              isAlert={flagged('WEIGHT_GAIN')}
             />
 
             <VitalCard
@@ -189,13 +189,13 @@ function PatientDashboard({
               value={vitals.systolic != null ? `${vitals.systolic}/${vitals.diastolic}` : '--'}
               unit="mmHg"
               status={
-                hasAlert && (vitals.systolic >= 160 || vitals.diastolic >= 100)
+                flagged('SYSTOLIC_HIGH')
                   ? "Tăng huyết áp"
                   : hasVitals
                     ? "Bình thường"
                     : "Chưa ghi nhận"
               }
-              isAlert={hasAlert && (vitals.systolic >= 160 || vitals.diastolic >= 100)}
+              isAlert={flagged('SYSTOLIC_HIGH')}
             />
 
             <VitalCard
@@ -204,13 +204,13 @@ function PatientDashboard({
               value={vitals.heartRate != null ? vitals.heartRate : '--'}
               unit="bpm"
               status={
-                hasAlert && vitals.heartRate >= 100
+                flagged('HEART_RATE_HIGH')
                   ? "Nhịp nhanh"
                   : hasVitals
                     ? "Ổn định"
                     : "Chưa ghi nhận"
               }
-              isAlert={hasAlert && vitals.heartRate >= 100}
+              isAlert={flagged('HEART_RATE_HIGH')}
             />
 
             <VitalCard
@@ -219,70 +219,25 @@ function PatientDashboard({
               value={vitals.spo2 != null ? vitals.spo2 : '--'}
               unit="%"
               status={
-                hasAlert && vitals.spo2 <= 93
+                flagged('SPO2_LOW')
                   ? "Giảm oxy máu"
                   : hasVitals
-                    ? "Tốt (≥ 95%)"
+                    ? "Trong ngưỡng"
                     : "Chưa ghi nhận"
               }
-              isAlert={hasAlert && vitals.spo2 <= 93}
+              isAlert={flagged('SPO2_LOW')}
             />
           </div>
         </section>
 
         {/* Secondary Panels (Trend & Medication) */}
         <div className="dashboard-columns">
-          <section className="dashboard-box">
-            <div className="box-heading">
-              <div>
-                <h2>Diễn tiến cân nặng 7 ngày</h2>
-                <span>Theo dõi tích dịch và đáp ứng thuốc lợi tiểu</span>
-              </div>
-              <span style={{ fontSize: '12px', fontWeight: 'bold', color: 'var(--primary)' }}>Mục tiêu: ≤ 68.5 kg</span>
-            </div>
-
-            <div className="fake-chart">
-              <div style={{ height: '42%' }} title="Thứ 2: 67.2 kg"></div>
-              <div style={{ height: '48%' }} title="Thứ 3: 67.5 kg"></div>
-              <div style={{ height: '45%' }} title="Thứ 4: 67.3 kg"></div>
-              <div style={{ height: '55%' }} title="Thứ 5: 67.8 kg"></div>
-              <div style={{ height: '52%' }} title="Thứ 6: 67.6 kg"></div>
-              <div style={{ height: '61%' }} title="Thứ 7: 68.2 kg"></div>
-              <div style={{ height: '58%' }} title="Chủ nhật: 68.0 kg"></div>
-            </div>
-
-            <div className="chart-labels">
-              <span>T2</span>
-              <span>T3</span>
-              <span>T4</span>
-              <span>T5</span>
-              <span>T6</span>
-              <span>T7</span>
-              <span>CN</span>
-            </div>
-          </section>
+          <WeightTrend user={user} />
 
           <TodayMedications user={user} onViewMedication={onViewMedication} />
         </div>
 
-        {/* Appointment Card */}
-        <section className="appointment-card">
-          <div className="appointment-date">
-            <strong>15</strong>
-            <span>THÁNG 10</span>
-          </div>
-
-          <div style={{ flex: 1 }}>
-            <p className="small-label">Lịch tái khám tim mạch tiếp theo</p>
-            <h3>Tái khám chuyên khoa & Đánh giá phân suất tống máu (EF)</h3>
-            <p>08:30 · Phòng khám Tim mạch 01 · BS. Nguyễn Minh Tuấn</p>
-          </div>
-
-          <button onClick={onViewAppointments} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <span>Xem chi tiết lịch khám</span>
-            <ChevronRightIcon size={16} />
-          </button>
-        </section>
+        <NextAppointment user={user} onViewVisits={onViewVisits} onViewBookVisit={onViewBookVisit} />
       </main>
     </div>
   )
@@ -295,6 +250,29 @@ const TICKET_STATUS = {
   waiting: { label: 'Đang xếp hàng', hint: 'Vui lòng ngồi chờ, hệ thống sẽ báo khi đến lượt bạn.' },
   called: { label: 'Đến lượt bạn', hint: 'Mời bạn vào phòng khám ngay.' },
   in_progress: { label: 'Bác sĩ đang khám', hint: 'Bạn đang trong phòng khám.' },
+}
+
+function WeightTrend({ user }) {
+  const [records, setRecords] = useState([])
+
+  useEffect(() => {
+    fetch(`/api/vitals?userId=${user.id}`, { headers: { Authorization: `Bearer ${user.token}` } })
+      .then((response) => (response.ok ? response.json() : { vitals: [] }))
+      .then((data) => setRecords(data.vitals || []))
+      .catch(() => setRecords([]))
+  }, [user.id, user.token])
+
+  return (
+    <section className="dashboard-box">
+      <div className="box-heading">
+        <div>
+          <h2>Diễn tiến cân nặng</h2>
+          <span>Các lần đo do nhân viên y tế ghi nhận khi tiếp nhận</span>
+        </div>
+      </div>
+      <TrendChart records={records} metric="weight" limit={7} />
+    </section>
+  )
 }
 
 function QueueTicket({ user, onViewVisits }) {
