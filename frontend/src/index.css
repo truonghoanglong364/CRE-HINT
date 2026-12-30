@@ -148,7 +148,11 @@
 
   /* Spacing Scale (8-point grid) */
   --sp-0_5: 2px;
+  --sp-0_5: 2px;
   --sp-1: 4px;
+  --sp-1_5: 6px;
+  --sp-2_5: 10px;
+  --sp-3_5: 14px;
   --sp-1_5: 6px;
   --sp-2: 8px;
   --sp-2_5: 10px;

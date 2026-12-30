@@ -20,7 +20,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm test
+      - run: npm run test:coverage
+      - run: npm audit --audit-level=high
 
   frontend:
     name: Frontend lint + build
@@ -38,3 +39,43 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - run: npm audit --audit-level=high
+
+  e2e:
+    name: UI scenarios (Chromium)
+    runs-on: ubuntu-24.04 # Playwright 1.56 chưa hỗ trợ bản mới hơn
+    env:
+      PORT: 3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix backend && npm ci --prefix frontend && npm run build
+      - run: npm install --no-save --no-package-lock playwright@1.56.1 && npx playwright install --with-deps chromium
+      - name: Seed, start, run TC-01 to TC-08
+        run: |
+          export SEED_PASSWORD="$(openssl rand -hex 8)"
+          npm run seed > /dev/null
+          npm start > server.log 2>&1 &
+          for i in $(seq 30); do curl -sf localhost:3000/api/health > /dev/null && break; sleep 1; done
+          mkdir -p shots && node scripts/ui-walkthrough.js shots
+          curl -s localhost:3000/api/health
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: |
+            shots
+            server.log
+
+  docker:
+    name: Docker Compose starts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach --wait --wait-timeout 120
+      - run: curl -sf localhost:3000/api/health
+      - run: curl -sf localhost:3000/ | grep -q '<div id="root">'
+      - if: always()
+        run: docker compose logs

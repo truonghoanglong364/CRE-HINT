@@ -542,6 +542,24 @@ async function initDatabase() {
     }
   }
 
+  // Ngưỡng cảnh báo sinh hiệu bác sĩ đặt riêng cho bệnh nhân (không có hàng = dùng mặc định trong alerts.js).
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS alert_thresholds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      patient_id INTEGER NOT NULL UNIQUE,
+      systolic_high INTEGER NOT NULL,
+      heart_rate_high INTEGER NOT NULL,
+      spo2_low INTEGER NOT NULL,
+      weight_gain_kg REAL NOT NULL,
+      weight_window_days INTEGER NOT NULL,
+      baseline_weight REAL,
+      updated_by INTEGER,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (patient_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+    )
+  `)
+
   // Index cho các truy vấn nóng: hàng đợi theo ngày, lịch sử sinh hiệu, thông báo, thuốc đang dùng.
   await client.execute('CREATE INDEX IF NOT EXISTS idx_visits_date_queue ON visits(visit_date, queue_number)')
   await client.execute('CREATE INDEX IF NOT EXISTS idx_visits_patient ON visits(patient_id)')

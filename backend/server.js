@@ -6,6 +6,9 @@ const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const { db, initDatabase } = require('./database')
 const meds = require('./medications')
+const alerts = require('./alerts')
+const { errorFormat, errorHandler, requestLog, pagination, createMetrics, createLoginLimiter } = require('./http')
+const { version } = require('./package.json')
 
 const app = express()
 const PORT = process.env.PORT || 3000
@@ -15,6 +18,11 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
   process.exit(1)
 }
 
+const metrics = createMetrics()
+const loginLimiter = createLoginLimiter()
+app.set('trust proxy', 1)
+
+app.use('/api', metrics.middleware, requestLog(process.env.NODE_ENV === 'test' ? () => {} : undefined), errorFormat)
 app.use(cors())
 app.use(express.json())
 
@@ -61,6 +69,17 @@ async function publicVisit(visit) {
   if (result.result_status === 'published') {
     return { ...result, prescription_items: await meds.getPrescriptionItems(db, result.id) }
   }
+  // Bác sĩ đang sửa lại kết quả đã công bố: bệnh nhân vẫn thấy bản công bố gần nhất, không thấy bản nháp mới.
+  const published = await db.prepare(`
+    SELECT * FROM visit_versions WHERE visit_id = ? AND result_status = 'published' ORDER BY version_no DESC LIMIT 1
+  `).get(result.id)
+  if (published) {
+    return {
+      ...result, exam_notes: published.exam_notes, result_text: published.result_text, prescription: published.prescription,
+      follow_up_at: published.follow_up_at, result_status: 'published',
+      prescription_items: published.prescription_items_json ? JSON.parse(published.prescription_items_json) : [],
+    }
+  }
   return { ...result, exam_notes: null, result_text: null, prescription: null, follow_up_at: null, prescription_items: [] }
 }
 
@@ -77,8 +96,21 @@ async function saveVisitVersion(visit, userId, dbx = db) {
 // KIỂM TRA SERVER
 // =========================
 
-app.get('/api/health', (req, res) => {
-  res.json({ message: 'CRE-HINT Backend đang hoạt động!' })
+app.get('/api/health', async (req, res) => {
+  const info = {
+    version,
+    commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) || null,
+    uptimeSeconds: Math.round(process.uptime()),
+    requests: metrics.snapshot(),
+  }
+  try {
+    const t0 = performance.now()
+    await db.prepare('SELECT 1 AS ok').get()
+    res.json({ message: 'CRE-HINT Backend đang hoạt động!', status: 'ok', database: { ok: true, latencyMs: Math.round((performance.now() - t0) * 10) / 10 }, ...info })
+  } catch (error) {
+    console.error(error)
+    res.status(503).json({ message: 'Không kết nối được cơ sở dữ liệu!', status: 'degraded', database: { ok: false }, ...info })
+  }
 })
 
 // =========================
@@ -93,6 +125,10 @@ app.post('/api/register', async (req, res) => {
     }
     if (!['patient', 'doctor', 'receptionist'].includes(role)) {
       return res.status(400).json({ message: 'Vai trò không hợp lệ!' })
+    }
+    // Vai trò nội bộ cần mã mời (STAFF_INVITE_CODE). Chưa cấu hình mã thì không cho tự đăng ký.
+    if (role !== 'patient' && (!process.env.STAFF_INVITE_CODE || req.body.inviteCode !== process.env.STAFF_INVITE_CODE)) {
+      return res.status(403).json({ message: 'Đăng ký tài khoản nhân viên cần mã mời đúng do quản trị cấp.' })
     }
 
     const existingUser = email ? await db.prepare('SELECT * FROM users WHERE email = ?').get(email) : null
@@ -127,6 +163,8 @@ app.post('/api/login', async (req, res) => {
     const { identifier, email, password } = req.body
     const loginIdentifier = identifier || email
     if (!loginIdentifier || !password) return res.status(400).json({ message: 'Vui lòng nhập email và mật khẩu!' })
+    const limitKey = loginLimiter.key(req, loginIdentifier)
+    if (loginLimiter.isBlocked(limitKey)) return res.status(429).json({ message: 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.' })
 
     const user = await db.prepare(`
       SELECT users.*, patients.patient_code
@@ -136,9 +174,12 @@ app.post('/api/login', async (req, res) => {
          OR (patients.patient_code = ? AND users.role = 'patient')
     `).get(loginIdentifier, loginIdentifier)
 
-    if (!user) return res.status(401).json({ message: 'Email hoặc mật khẩu không đúng!' })
-    const passwordCorrect = await bcrypt.compare(password, user.password)
-    if (!passwordCorrect) return res.status(401).json({ message: 'Email hoặc mật khẩu không đúng!' })
+    const passwordCorrect = user ? await bcrypt.compare(password, user.password) : false
+    if (!passwordCorrect) {
+      loginLimiter.fail(limitKey)
+      return res.status(401).json({ message: 'Email hoặc mật khẩu không đúng!' })
+    }
+    loginLimiter.succeed(limitKey)
 
     res.json({
       message: 'Đăng nhập thành công!',
@@ -192,10 +233,15 @@ app.get('/api/vitals', authenticateToken, async (req, res) => {
 
     const vitals = await db.prepare(`
       SELECT id, user_id AS userId, weight, systolic, diastolic, heart_rate AS heartRate, spo2,
-        dyspnea, edema, chest_pain AS chestPain, created_at AS createdAt, visit_id AS visitId
+        dyspnea, edema, chest_pain AS chestPain, created_at AS createdAt, visit_id AS visitId,
+        ${alerts.previousWeightSql('vitals')} AS previousWeight
       FROM vitals WHERE user_id = ? ORDER BY id DESC
     `).all(userId)
-    res.json({ vitals })
+    const thresholds = await alerts.getThresholds(db, userId)
+    res.json({
+      vitals: vitals.map(({ previousWeight, ...v }) => ({ ...v, alerts: alerts.evaluateVitals(v, thresholds, previousWeight) })),
+      thresholds,
+    })
   } catch (error) {
     console.error(error)
     res.status(500).json({ message: 'Không thể tải lịch sử chỉ số!' })
@@ -207,27 +253,61 @@ app.get('/api/vitals', authenticateToken, async (req, res) => {
 // =========================
 
 app.get('/api/patients', authenticateToken, allowRoles('doctor'), async (req, res) => {
+  const page = pagination(req.query)
+  if (!page) return res.status(400).json({ message: 'limit phải từ 1 đến 200, offset từ 0 trở lên!' })
   try {
     const patients = await db.prepare(`
       SELECT patients.id, patients.user_id AS userId, patients.patient_code AS patientCode,
         users.full_name AS fullName, users.email,
         patients.date_of_birth AS dateOfBirth, patients.gender, patients.phone, patients.address,
         latest.weight, latest.systolic, latest.diastolic, latest.heart_rate AS heartRate, latest.spo2,
-        latest.dyspnea, latest.edema, latest.chest_pain AS chestPain, latest.created_at AS lastSubmittedAt
+        latest.dyspnea, latest.edema, latest.chest_pain AS chestPain, latest.created_at AS lastSubmittedAt,
+        ${alerts.previousWeightSql('latest')} AS previousWeight
       FROM patients
       JOIN users ON patients.user_id = users.id
       LEFT JOIN vitals AS latest ON latest.id = (SELECT id FROM vitals WHERE user_id = patients.user_id ORDER BY id DESC LIMIT 1)
-      ORDER BY patients.id DESC
-    `).all()
-    const withAdherence = await Promise.all(patients.map(async (patient) => {
+      ORDER BY patients.id DESC LIMIT ? OFFSET ?
+    `).all(page.limit, page.offset)
+    const [thresholdsOf, { total }] = await Promise.all([alerts.getAllThresholds(db), db.prepare('SELECT COUNT(*) AS total FROM patients').get()])
+    const withAdherence = await Promise.all(patients.map(async ({ previousWeight, ...patient }) => {
       const report = await meds.medicationReport(db, patient.userId)
-      return { ...patient, medicationAdherence: report.summary.adherence, medicationAlerts: report.alerts.map((a) => a.message) }
+      return { ...patient, vitalAlerts: alerts.evaluateVitals(patient, thresholdsOf(patient.userId), previousWeight), medicationAdherence: report.summary.adherence, medicationAlerts: report.alerts.map((a) => a.message) }
     }))
-    res.json({ patients: withAdherence })
+    res.json({ patients: withAdherence, total })
   } catch (error) {
     console.error(error)
     res.status(500).json({ message: 'Không thể lấy danh sách bệnh nhân!' })
   }
+})
+
+// Ngưỡng cảnh báo theo bệnh nhân: chưa đặt thì dùng giá trị mặc định.
+async function requirePatient(req, res) {
+  const userId = Number(req.params.userId)
+  if (!Number.isInteger(userId) || userId < 1) { res.status(400).json({ message: 'Mã bệnh nhân không hợp lệ!' }); return null }
+  if (!await db.prepare('SELECT id FROM patients WHERE user_id = ?').get(userId)) { res.status(404).json({ message: 'Không tìm thấy hồ sơ bệnh nhân!' }); return null }
+  return userId
+}
+
+app.get('/api/patients/:userId/alert-thresholds', authenticateToken, allowRoles('doctor'), async (req, res) => {
+  const userId = await requirePatient(req, res)
+  if (!userId) return
+  res.json({ thresholds: await alerts.getThresholds(db, userId), defaults: alerts.DEFAULT_THRESHOLDS })
+})
+
+app.put('/api/patients/:userId/alert-thresholds', authenticateToken, allowRoles('doctor'), async (req, res) => {
+  const userId = await requirePatient(req, res)
+  if (!userId) return
+  const { thresholds, error } = alerts.normalizeThresholds(req.body)
+  if (error) return res.status(400).json({ message: error })
+  await alerts.saveThresholds(db, userId, thresholds, req.user.id)
+  res.json({ thresholds: await alerts.getThresholds(db, userId), defaults: alerts.DEFAULT_THRESHOLDS })
+})
+
+app.delete('/api/patients/:userId/alert-thresholds', authenticateToken, allowRoles('doctor'), async (req, res) => {
+  const userId = await requirePatient(req, res)
+  if (!userId) return
+  await alerts.resetThresholds(db, userId)
+  res.json({ thresholds: await alerts.getThresholds(db, userId), defaults: alerts.DEFAULT_THRESHOLDS })
 })
 
 app.get('/api/patients/:userId/medications', authenticateToken, allowRoles('doctor'), async (req, res) => {
@@ -331,7 +411,7 @@ app.get('/api/visits/queue', authenticateToken, allowRoles('doctor', 'receptioni
       v.weight AS vital_weight, v.systolic AS vital_systolic, v.diastolic AS vital_diastolic,
       v.heart_rate AS vital_heart_rate, v.spo2 AS vital_spo2, v.dyspnea AS vital_dyspnea,
       v.edema AS vital_edema, v.chest_pain AS vital_chest_pain, v.created_at AS vital_recorded_at,
-      recorder.full_name AS vital_recorded_by
+      recorder.full_name AS vital_recorded_by, ${alerts.previousWeightSql('v')} AS vital_previous_weight
     FROM visits
     JOIN users ON users.id = visits.patient_id
     LEFT JOIN patients ON patients.user_id = visits.patient_id
@@ -345,7 +425,14 @@ app.get('/api/visits/queue', authenticateToken, allowRoles('doctor', 'receptioni
       CASE visits.priority WHEN 'emergency' THEN 1 WHEN 'urgent' THEN 2 ELSE 3 END,
       visits.queue_number, visits.id
   `).all(...(doctorOnly ? [date, req.user.id] : [date]))
-  const visits = await Promise.all(rows.map((v) => visitDetails(v)))
+  const thresholdsOf = await alerts.getAllThresholds(db)
+  const visits = await Promise.all(rows.map(async ({ vital_previous_weight: previousWeight, ...v }) => ({
+    ...await visitDetails(v),
+    vital_alerts: alerts.evaluateVitals({
+      weight: v.vital_weight, systolic: v.vital_systolic, heartRate: v.vital_heart_rate, spo2: v.vital_spo2,
+      dyspnea: v.vital_dyspnea, edema: v.vital_edema, chestPain: v.vital_chest_pain,
+    }, thresholdsOf(v.patient_id), previousWeight),
+  })))
   // Bác sĩ chỉ xem một ngày mỗi lần: báo thêm các ngày khác còn bệnh nhân đã tiếp nhận đang chờ mình,
   // để lượt khám đặt cho ngày khác hôm nay không bị "biến mất" khỏi hàng đợi.
   const otherDates = doctorOnly
@@ -578,7 +665,7 @@ app.post('/api/visits/:id/check-in', authenticateToken, allowRoles('receptionist
     if (claimed.changes === 0) return res.status(409).json({ message: 'Lượt khám này đã được tiếp nhận.' })
     const nextQueue = (await db.prepare('SELECT queue_number FROM visits WHERE id = ?').get(visit.id)).queue_number
 
-    await db.prepare(`
+    const inserted = await db.prepare(`
       INSERT INTO vitals (user_id, visit_id, recorded_by, weight, systolic, diastolic, heart_rate, spo2, dyspnea, edema, chest_pain)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(visit.patient_id, visit.id, req.user.id, vitals.weight, vitals.systolic, vitals.diastolic, vitals.heartRate, vitals.spo2,
@@ -588,8 +675,16 @@ app.post('/api/visits/:id/check-in', authenticateToken, allowRoles('receptionist
     const patient = await db.prepare('SELECT full_name FROM users WHERE id = ?').get(visit.patient_id)
     await addNotification(doctor.id, 'Có bệnh nhân mới trong hàng đợi', `${patient?.full_name || 'Bệnh nhân'} (số ${nextQueue}) đã được đo sinh hiệu và chuyển đến ${room}.`, 'info')
 
+    // Vượt ngưỡng của bệnh nhân này: báo ngay cho bác sĩ phụ trách.
+    const measured = await db.prepare(`SELECT ${alerts.previousWeightSql('vitals')} AS previousWeight FROM vitals WHERE id = ?`).get(inserted.lastInsertRowid)
+    const vitalAlerts = alerts.evaluateVitals(vitals, await alerts.getThresholds(db, visit.patient_id), measured?.previousWeight)
+    if (vitalAlerts.length > 0) {
+      await addNotification(doctor.id, 'Cảnh báo sinh hiệu khi tiếp nhận',
+        `${patient?.full_name || 'Bệnh nhân'} (số ${nextQueue}): ${vitalAlerts.map((a) => a.message).join('; ')}.`, 'warning')
+    }
+
     const updated = await db.prepare('SELECT * FROM visits WHERE id = ?').get(visit.id)
-    res.json({ visit: await visitDetails(updated) })
+    res.json({ visit: await visitDetails(updated), vitalAlerts })
   } catch (error) {
     console.error(error)
     res.status(500).json({ message: 'Không thể tiếp nhận lượt khám!' })
@@ -695,14 +790,13 @@ app.get('/api/stats/doctor', authenticateToken, allowRoles('doctor'), async (req
 
     const allPatients = (await db.prepare('SELECT COUNT(*) AS count FROM patients').get()).count
     const patientsWithVitals = (await db.prepare('SELECT COUNT(DISTINCT user_id) AS count FROM vitals').get()).count
-    const abnormalPatients = (await db.prepare(`
-      SELECT COUNT(*) AS count FROM (
-        SELECT user_id FROM vitals v
-        WHERE v.id = (SELECT MAX(id) FROM vitals WHERE user_id = v.user_id)
-          AND (v.weight >= 68.8 OR v.systolic >= 160 OR v.heart_rate >= 100 OR v.spo2 <= 93
-               OR v.dyspnea = 1 OR v.edema = 1 OR v.chest_pain = 1)
-      )
-    `).get()).count
+    const thresholdsOf = await alerts.getAllThresholds(db)
+    const latestVitals = await db.prepare(`
+      SELECT v.user_id AS userId, v.weight, v.systolic, v.heart_rate AS heartRate, v.spo2, v.dyspnea, v.edema, v.chest_pain AS chestPain,
+        ${alerts.previousWeightSql('v')} AS previousWeight
+      FROM vitals v WHERE v.id = (SELECT MAX(id) FROM vitals WHERE user_id = v.user_id)
+    `).all()
+    const abnormalPatients = latestVitals.filter((v) => alerts.evaluateVitals(v, thresholdsOf(v.userId), v.previousWeight).length > 0).length
 
     const dailyBreakdown = await db.prepare(`
       SELECT visit_date AS date, COUNT(*) AS total,
@@ -728,7 +822,7 @@ app.get('/api/stats/doctor', authenticateToken, allowRoles('doctor'), async (req
 
 app.get('/api/doctor-schedules', authenticateToken, allowRoles('doctor'), async (req, res) => {
   const schedules = await db.prepare('SELECT * FROM doctor_schedules WHERE doctor_id = ? ORDER BY day_of_week, start_time').all(req.user.id)
-  const overrides = await db.prepare('SELECT * FROM schedule_overrides WHERE doctor_id = ? AND override_date >= date("now") ORDER BY override_date').all(req.user.id)
+  const overrides = await db.prepare("SELECT * FROM schedule_overrides WHERE doctor_id = ? AND override_date >= date('now') ORDER BY override_date").all(req.user.id)
   res.json({ schedules, overrides })
 })
 
@@ -766,7 +860,7 @@ app.post('/api/schedule-overrides', authenticateToken, allowRoles('doctor'), asy
   } else {
     await db.prepare('INSERT INTO schedule_overrides (doctor_id, override_date, is_available, reason) VALUES (?, ?, ?, ?)').run(req.user.id, overrideDate, isAvailable ? 1 : 0, reason || null)
   }
-  const overrides = await db.prepare('SELECT * FROM schedule_overrides WHERE doctor_id = ? AND override_date >= date("now") ORDER BY override_date').all(req.user.id)
+  const overrides = await db.prepare("SELECT * FROM schedule_overrides WHERE doctor_id = ? AND override_date >= date('now') ORDER BY override_date").all(req.user.id)
   res.json({ overrides })
 })
 
@@ -1030,10 +1124,17 @@ app.get('/api/patients/:userId/export', authenticateToken, allowRoles('doctor'),
   })
 })
 
+// API không tồn tại: trả lỗi JSON thay vì trang giao diện.
+app.use('/api', (req, res) => {
+  res.status(404).json({ message: 'Không tìm thấy API này!' })
+})
+
 // SPA fallback — must be after all API routes
 app.use((req, res) => {
   res.sendFile(path.join(frontendPath, 'index.html'))
 })
+
+app.use(errorHandler)
 
 // =========================
 // KHỞI ĐỘNG

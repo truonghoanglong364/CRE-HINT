@@ -17,6 +17,7 @@ import ReceptionDashboard from './pages/ReceptionDashboard'
 import ClinicalSupport from './pages/ClinicalSupport'
 import { HeartIcon, UserIcon, StethoscopeIcon, FileTextIcon } from './components/Icons'
 import DoctorSchedule from './pages/DoctorSchedule'
+import { isAbnormal } from './alerts'
 import './App.css'
 
 // Mật khẩu tài khoản demo lấy từ biến build VITE_DEMO_PASSWORD (đặt trên Render), không ghi cứng trong mã nguồn.
@@ -65,7 +66,7 @@ function App() {
             const latestVitals = data?.vitals?.[0]
             if (!latestVitals) return
             setVitals(latestVitals)
-            setHasAlert(isAbnormalVitals(latestVitals))
+            setHasAlert(isAbnormal(latestVitals.alerts))
           })
           .catch(() => { /* bảng điều khiển vẫn hiển thị khi chưa tải được chỉ số */ })
       }
@@ -117,7 +118,7 @@ const handleLogin = async (e) => {
         if (vitalsData?.vitals?.length > 0) {
           const latestVitals = vitalsData.vitals[0]
           setVitals(latestVitals)
-          setHasAlert(isAbnormalVitals(latestVitals))
+          setHasAlert(isAbnormal(latestVitals.alerts))
         }
       } catch (error) {
         console.error('Đăng nhập thành công nhưng không tải được lịch sử chỉ số:', error)
@@ -174,7 +175,10 @@ const handleLogin = async (e) => {
     if (currentPage === 'appointments') {
       return (
         <Appointments
+          user={loggedInUser}
           onBack={() => setCurrentPage('dashboard')}
+          onViewVisits={() => setCurrentPage('visits')}
+          onViewBookVisit={() => setCurrentPage('book-visit')}
         />
       )
     }
@@ -431,17 +435,3 @@ const handleLogin = async (e) => {
 }
 
 export default App
-
-function isAbnormalVitals(vitals) {
-  if (vitals.weight == null) return false
-
-  return (
-    vitals.weight >= 68.8 ||
-    vitals.systolic >= 160 ||
-    vitals.heartRate >= 100 ||
-    vitals.spo2 <= 93 ||
-    Boolean(vitals.dyspnea) ||
-    Boolean(vitals.edema) ||
-    Boolean(vitals.chestPain)
-  )
-}

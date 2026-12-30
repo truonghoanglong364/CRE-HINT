@@ -1,3 +1,4 @@
+import { hasAlertCode } from '../alerts'
 import { useState } from 'react'
 import {
   ScaleIcon,
@@ -159,10 +160,10 @@ export function VisitVitals({ visit }) {
   const symptoms = [visit.vital_dyspnea && 'Khó thở', visit.vital_edema && 'Phù chân', visit.vital_chest_pain && 'Đau ngực'].filter(Boolean)
   return (
     <div className="visit-vitals" title={visit.vital_recorded_by ? `Đo bởi ${visit.vital_recorded_by}` : undefined}>
-      <span className={visit.vital_weight >= 68.8 ? 'vital-flag' : ''}>⚖ {visit.vital_weight} kg</span>
-      <span className={visit.vital_systolic >= 160 ? 'vital-flag' : ''}>HA {visit.vital_systolic}/{visit.vital_diastolic}</span>
-      <span className={visit.vital_heart_rate >= 100 ? 'vital-flag' : ''}>♥ {visit.vital_heart_rate} bpm</span>
-      <span className={visit.vital_spo2 <= 93 ? 'vital-flag' : ''}>SpO₂ {visit.vital_spo2}%</span>
+      <span className={hasAlertCode(visit.vital_alerts, 'WEIGHT_GAIN') ? 'vital-flag' : ''}>⚖ {visit.vital_weight} kg</span>
+      <span className={hasAlertCode(visit.vital_alerts, 'SYSTOLIC_HIGH') ? 'vital-flag' : ''}>HA {visit.vital_systolic}/{visit.vital_diastolic}</span>
+      <span className={hasAlertCode(visit.vital_alerts, 'HEART_RATE_HIGH') ? 'vital-flag' : ''}>♥ {visit.vital_heart_rate} bpm</span>
+      <span className={hasAlertCode(visit.vital_alerts, 'SPO2_LOW') ? 'vital-flag' : ''}>SpO₂ {visit.vital_spo2}%</span>
       {symptoms.map((s) => <span key={s} className="vital-flag">{s}</span>)}
     </div>
   )

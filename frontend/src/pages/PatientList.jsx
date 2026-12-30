@@ -1,3 +1,4 @@
+import { isAbnormal } from '../alerts'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftIcon,
@@ -42,14 +43,14 @@ function PatientList({ user, onBack, onViewPatient }) {
 
     if (!matchesSearch) return false
 
-    if (statusFilter === 'alert') return patient.weight != null && isAbnormalReading(patient)
-    if (statusFilter === 'stable') return patient.weight != null && !isAbnormalReading(patient)
+    if (statusFilter === 'alert') return isAbnormal(patient.vitalAlerts)
+    if (statusFilter === 'stable') return patient.weight != null && !isAbnormal(patient.vitalAlerts)
     if (statusFilter === 'no-data') return patient.weight == null
     return true
   })
 
   const patientsWithReadings = patients.filter((patient) => patient.weight != null)
-  const alertPatients = patientsWithReadings.filter(isAbnormalReading)
+  const alertPatients = patientsWithReadings.filter((p) => isAbnormal(p.vitalAlerts))
 
   return (
     <div className="patient-list-page">
@@ -202,7 +203,7 @@ function PatientList({ user, onBack, onViewPatient }) {
                 <tbody>
                   {filteredPatients.map((patient) => {
                     const hasVitals = patient.weight != null
-                    const isAlert = hasVitals && isAbnormalReading(patient)
+                    const isAlert = isAbnormal(patient.vitalAlerts)
 
                     return (
                       <tr
@@ -307,18 +308,6 @@ function PatientList({ user, onBack, onViewPatient }) {
         </section>
       </div>
     </div>
-  )
-}
-
-function isAbnormalReading(patient) {
-  return (
-    patient.weight >= 68.8 ||
-    patient.systolic >= 160 ||
-    patient.heartRate >= 100 ||
-    patient.spo2 <= 93 ||
-    Boolean(patient.dyspnea) ||
-    Boolean(patient.edema) ||
-    Boolean(patient.chestPain)
   )
 }
 

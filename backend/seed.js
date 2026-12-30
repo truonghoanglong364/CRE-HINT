@@ -69,6 +69,7 @@ async function clearDemoData() {
   await db.prepare('DELETE FROM visits').run()
   await db.prepare('DELETE FROM notifications').run()
   await db.prepare('DELETE FROM vitals').run()
+  await db.prepare('DELETE FROM alert_thresholds').run()
   await db.prepare('DELETE FROM doctor_schedules').run()
   await db.prepare('DELETE FROM schedule_overrides').run()
   await db.prepare("UPDATE result_templates SET usage_count = 0").run()

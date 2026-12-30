@@ -1,3 +1,4 @@
+import { formatDateTime } from '../date'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftIcon,
@@ -129,7 +130,7 @@ function PatientVisits({ user, onBack, onBook }) {
                       {item.message}
                     </p>
                     <small style={{ fontSize: '11px', color: 'var(--slate-400)' }}>
-                      {new Date(item.created_at).toLocaleString('vi-VN')}
+                      {formatDateTime(item.created_at)}
                     </small>
                   </div>
                 ))}
@@ -258,7 +259,7 @@ function VisitCard({ visit }) {
 
       {visit.follow_up_at && (
         <p style={{ margin: '8px 0 0', fontSize: '13px', color: 'var(--primary-700)', fontWeight: 'bold' }}>
-          ⏰ Lịch hẹn tái khám dự kiến: {visit.follow_up_at}
+          ⏰ Lịch hẹn tái khám dự kiến: {formatDateTime(visit.follow_up_at)}
         </p>
       )}
     </article>

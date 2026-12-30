@@ -9,6 +9,7 @@ import {
 function Register({ onBackToLogin }) {
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [role, setRole] = useState('patient')
@@ -39,7 +40,7 @@ function Register({ onBackToLogin }) {
         },
         body: JSON.stringify({
           fullName,
-          ...(role === 'patient' ? {} : { email }),
+          ...(role === 'patient' ? {} : { email, inviteCode }),
           password,
           role,
         }),
@@ -201,6 +202,20 @@ function Register({ onBackToLogin }) {
                 placeholder="bacsi@bvtim.vn"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+          )}
+
+          {role !== 'patient' && (
+            <div className="form-group">
+              <label>Mã mời nhân viên</label>
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder="Do quản trị phòng khám cấp"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
                 required
               />
             </div>

@@ -1,3 +1,4 @@
+import { formatDateTime } from '../date'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftIcon,
@@ -173,7 +174,7 @@ function HealthHistory({ vitals, user, onBack }) {
                         }}
                       >
                         <td style={{ padding: '14px 16px', fontWeight: idx === 0 ? 'bold' : 'normal' }}>
-                          {new Date(r.createdAt).toLocaleString('vi-VN')} {idx === 0 ? '(Mới nhất)' : ''}
+                          {formatDateTime(r.createdAt)} {idx === 0 ? '(Mới nhất)' : ''}
                         </td>
                         <td style={{ padding: '14px 16px', fontWeight: 'bold' }}>
                           {r.weight} kg
